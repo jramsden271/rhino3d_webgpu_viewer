@@ -222,7 +222,12 @@ export class Walker {
   blur() { this.keys.clear(); this.stick = null; }
 
   // Jumps from the ground (not while flying, where E rises instead).
-  jump() { if (!this.settings.fly) this.kick(WALK.JUMP); }
+  // In the follow view the figure squats first, for a moment (as Fly's lift does), then springs.
+  jump() {
+    if (this.settings.fly) return;
+    if (!this.follow) { this.kick(WALK.JUMP); return; }
+    if (this.ready && !this.crouch) { this.crouch = WALK.CROUCH; this.spring = WALK.JUMP; }
+  }
 
   // Fly was just turned on: crouches, then update() takes off, slowing to a hover as gravity would
   // stop a jump. A view pointing up dips to below the horizontal.
@@ -349,7 +354,7 @@ export class Walker {
     // The figure lands with a crouch, deeper the further it fell (from the top of a jump).
     if (this.fig) {
       const drop = (Math.max(this.fig.peak ?? this.foot, this.foot) - g) / this.u;
-      if (!this.entryFall && drop > 0.2) this.fig.impact = Math.max(this.fig.impact, Math.min(1, 0.3 + drop / 4));
+      if (!this.entryFall && drop > 0.2) this.fig.impact = Math.max(this.fig.impact, Math.min(1, 0.55 + drop / 3));
       this.fig.peak = null;
     }
     if ((this.entryFall || fell > WALK.STEP) && !this.follow) {
@@ -441,7 +446,11 @@ export class Walker {
     this.bob = this.bobHeight * Math.sin(this.bobPhase) * u;
     if (this.follow) {
       // The camera stays as it is; the figure crouches (figureMotion), then takes off.
-      if (this.crouch && (this.crouch -= dt) <= 0) { this.crouch = 0; if (fly) this.kick(WALK.LIFT); }
+      if (this.crouch && (this.crouch -= dt) <= 0) {
+        this.crouch = 0;
+        if (this.spring) this.kick(this.spring); else if (fly) this.kick(WALK.LIFT);
+        this.spring = 0;
+      }
       this.figureMotion(dt, p0, p);
     } else if (this.jerk) {
       camera.pitch = this.jerk + (camera.pitch - this.jerk) * Math.exp(-dt / WALK.JERK);
@@ -450,7 +459,9 @@ export class Walker {
       if ((this.crouch -= dt) <= 0) {
         this.crouch = 0;
         this.level = true;
-        if (fly) this.kick(WALK.LIFT); // unless Fly was turned off again
+        if (this.spring) this.kick(this.spring); // a jump from the follow view, changed mid-squat
+        else if (fly) this.kick(WALK.LIFT); // unless Fly was turned off again
+        this.spring = 0;
       }
     } else if (this.level) {
       camera.pitch *= Math.exp(-dt / 0.15);
@@ -562,7 +573,7 @@ export class Walker {
     F.rise += ((this.vz > 0 ? 1 : 0) - F.rise) * ease(0.15);
     F.fly += ((flying ? 1 : 0) - F.fly) * ease(0.25);
     // Crouching: landing, or about to take off.
-    F.impact *= Math.exp(-dt / 0.18);
+    F.impact *= Math.exp(-dt / 0.25);
     F.crouch += (Math.max(this.crouch ? 1 : 0, this.grounded ? F.impact : 0) - F.crouch) * ease(0.05);
     F.flySpeed = flying ? v : 0;
   }
