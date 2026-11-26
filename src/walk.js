@@ -17,9 +17,18 @@
 // Turning Fly on while standing lifts the walker a few metres first, after a crouch: the view dips,
 // pauses, and comes back to the horizontal on the way up.
 //
+// Two views (settings.view): 'eye', at the walker's eyes, and 'follow', a camera behind and above
+// a figure of the walker (person.js), as in many games. In the follow view, dragging swings the
+// camera round the figure, and it stays there; the keys walk the way the camera looks, as at eye
+// level, and the figure turns to face the way it goes. The wheel moves the camera nearer or
+// further, and the camera comes in front of anything between it and the figure (but trees). The
+// figure strides in time with the ground it covers, runs, leans into turns, jumps, falls, lands,
+// hovers when flying, and breathes when standing still.
+//
 // All lengths here are in metres; the model is in its own units (mpu = metres per unit).
 
 import { V3 } from './math.js';
+import { PERSON_COLOUR, posePerson, posedPersonGeometry } from './person.js';
 import { PROBE } from './renderer.js';
 
 export const WALK = {
@@ -60,25 +69,86 @@ export const WALK = {
   BOB_EASE: 0.12,   // time constant for the bob starting and dying away
 };
 
+// The follow view (lengths in metres, times in seconds).
+export const FOLLOW = {
+  AT: 1.45,         // the camera looks at the figure this high (about its shoulders)
+  DIST: 5,          // and from this far, to start with
+  MIN_DIST: 1.2,    // the wheel's range
+  MAX_DIST: 20,
+  PITCH: 0.3,       // radians the camera looks down on changing to it
+  MIN_PITCH: -0.5,  // dragging's range: up from below the shoulders to nearly overhead
+  MAX_PITCH: 1.45,
+  CLEAR: 0.25,      // the camera stays this far in front of a surface between it and the figure
+  NEAREST: 0.3,     // and no nearer to the figure than this
+  HIDE: 0.55,       // nearer than this, the figure is hidden (the camera would be inside it)
+  RAY: 0.15,        // half the width of the view looking for those surfaces
+  IN: 0.04,         // time constants for the camera coming in, in front of a surface, and going
+  OUT: 0.35,        //   back out once it is clear
+  TURN: 0.1,        // for the figure turning to the way it goes
+  ROLL: 0.2,        // for its lean into turns: a share of what a turn this tight at this speed
+  LEAN: [0.25, 0.6], //   would tip it over by (walking, running), up to MAX_ROLL radians
+  MAX_ROLL: 0.25,
+  SLOT: 'walkFigure', // the renderer's actor slot for it
+};
+
+// How long a stride is (both feet, m) at speed v (m/s): longer the faster, up to a limit, then the
+// legs go faster instead (up to MAX_CADENCE strides a second).
+const strideLength = (v) => Math.min(3.6, 0.85 + 0.5 * v);
+const MAX_CADENCE = 3.2;
+const smooth = (a, b, v) => { const t = Math.min(1, Math.max(0, (v - a) / (b - a))); return t * t * (3 - 2 * t); };
+const wrap = (a) => Math.atan2(Math.sin(a), Math.cos(a));
+
 const MOVE_KEYS = { w: [1, 0], arrowup: [1, 0], s: [-1, 0], arrowdown: [-1, 0], a: [0, -1], arrowleft: [0, -1], d: [0, 1], arrowright: [0, 1] };
 const CLIMB_KEYS = { e: 1, q: -1 };
 
 export class Walker {
   // ctx: { camera, renderer, mpu(): metres per model unit, bounds(): [min, max] of what is shown,
-  //        shift(): Shift held, onExit(), notice(text, ms), fade() }
+  //        shift(): Shift held, onExit(), notice(text, ms), fade(), colour(): the figure's sRGB (optional) }
   constructor(ctx) {
     this.ctx = ctx;
     this.active = false;
     this.keys = new Set();
     this.stick = null; // a thumb stick on touch screens: [forward, right], 1 at its rim
-    // Set from the Walk panel: walking speed in m/s, walls block, no gravity.
-    this.settings = { speed: 1.4, collide: true, fly: false };
+    // Set from the Walk panel: walking speed in m/s, walls block, no gravity, the view ('eye' or
+    // 'follow') and how far the follow camera is (m).
+    this.settings = { speed: 1.4, collide: true, fly: false, view: 'eye', followDist: FOLLOW.DIST };
   }
 
   // Current target speed in m/s.
   speed() { return this.settings.speed * (this.ctx.shift() ? WALK.RUN : 1); }
 
   get u() { return 1 / this.ctx.mpu(); } // model units per metre
+
+  get follow() { return this.settings.view === 'follow'; }
+
+  // Where the walker's eyes are (model units): the camera, at eye level.
+  get eye() { return [this.pos[0], this.pos[1], this.foot + WALK.EYE * this.u + this.lag + this.bob]; }
+
+  // The way the walker faces, level: [x, y], unit length.
+  get facing() {
+    if (this.follow && this.fig) return [Math.cos(this.fig.heading), Math.sin(this.fig.heading)];
+    const f = this.ctx.camera.forward, l = Math.hypot(f[0], f[1]);
+    return l > 1e-6 ? [f[0] / l, f[1] / l] : [Math.cos(this.ctx.camera.yaw + Math.PI), Math.sin(this.ctx.camera.yaw + Math.PI)];
+  }
+
+  // Changes the view, walking or not.
+  setView(view) {
+    if (view !== 'eye' && view !== 'follow') return;
+    const was = this.settings.view;
+    this.settings.view = view;
+    if (!this.active || was === view) return;
+    const { camera } = this.ctx;
+    this.jerk = this.level = false;
+    if (view === 'follow') {
+      this.startFigure();
+      camera.pitch = FOLLOW.PITCH;
+    } else {
+      this.hideFigure();
+      camera.pitch = 0;
+      camera.distance = 5 * this.u;
+    }
+    this.updateCamera(0);
+  }
 
   // Choosing where to start: the person picks a point in the model (main.js), then enter(point).
   // exit() cancels it.
@@ -123,7 +193,8 @@ export class Walker {
     // Closer than eye height, or a chosen start point: stand on it.
     if (start || g > eye[2] - WALK.EYE * u) { this.foot = g; this.grounded = true; }
     else { this.entryFall = true; this.fallFrom = this.foot; }
-    this.updateCamera();
+    if (this.follow) { this.startFigure(); camera.pitch = FOLLOW.PITCH; }
+    this.updateCamera(0);
     return true;
   }
 
@@ -134,13 +205,15 @@ export class Walker {
     this.keys.clear();
     this.stick = null;
     if (this.fov0) this.ctx.camera.fov = this.fov0;
-    this.ctx.onExit();
+    this.ctx.onExit(); // which may ask which way the figure faced
+    this.hideFigure();
   }
 
   // Keyboard: returns true when the key was used for walking.
   key(e, down) {
     const k = e.key.toLowerCase();
     if (k === ' ') { if (down && !e.repeat) this.jump(); return true; }
+    if (k === 'c') { if (down && !e.repeat) this.setView(this.follow ? 'eye' : 'follow'); return true; }
     if (!MOVE_KEYS[k] && !CLIMB_KEYS[k]) return false;
     if (!down) this.keys.delete(k);
     else { this.keys.add(k); if (MOVE_KEYS[k]) this.skipFall(); }
@@ -155,10 +228,11 @@ export class Walker {
   // stop a jump. A view pointing up dips to below the horizontal.
   lift() {
     if (!this.active || !this.ready || this.crouch) return;
+    this.crouch = WALK.CROUCH;
+    if (this.follow) return; // the figure crouches instead (figureMotion)
     const lim = (89 * Math.PI) / 180;
     this.jerk = Math.min(lim, Math.max(0, this.ctx.camera.pitch) + (WALK.DIP * Math.PI) / 180);
     this.level = false;
-    this.crouch = WALK.CROUCH;
   }
 
   get ready() { return this.grounded && performance.now() >= this.lockUntil; }
@@ -175,8 +249,16 @@ export class Walker {
     if (g != null) this.land(g);
   }
 
-  // Drag to look: dx, dy in CSS pixels. The view follows the pointer.
+  // Drag to look: dx, dy in CSS pixels. The view follows the pointer. In the follow view, the camera
+  // swings round the figure.
   turn(dx, dy) {
+    if (this.follow) {
+      const { camera } = this.ctx;
+      camera.yaw -= dx * 0.004;
+      camera.pitch = Math.max(FOLLOW.MIN_PITCH, Math.min(FOLLOW.MAX_PITCH, camera.pitch + dy * 0.004));
+      this.updateCamera(0);
+      return;
+    }
     if (this.crouch) return; // over in a moment, and the dip has to finish where it started
     const { camera } = this.ctx, eye = camera.eye;
     const lim = (89 * Math.PI) / 180;
@@ -187,8 +269,14 @@ export class Walker {
   }
 
   // Mouse wheel: zooms by narrowing or widening the field of view (the eye stays where the walker
-  // stands). Walking ends with the field of view it started with.
+  // stands). Walking ends with the field of view it started with. In the follow view, it moves the
+  // camera nearer the figure or further away.
   zoom(deltaY) {
+    if (this.follow) {
+      this.settings.followDist = Math.max(FOLLOW.MIN_DIST, Math.min(FOLLOW.MAX_DIST, this.settings.followDist * Math.exp(deltaY * 0.0015)));
+      this.updateCamera(0);
+      return;
+    }
     const { camera } = this.ctx, deg = Math.PI / 180;
     camera.fov = Math.max(WALK.MIN_FOV * deg, Math.min(WALK.MAX_FOV * deg, camera.fov * Math.exp(deltaY * 0.0015)));
   }
@@ -202,13 +290,18 @@ export class Walker {
     const ahead = Math.max(this.speed(), Math.hypot(...(this.vel || [0, 0]))) * WALK.LOOKAHEAD;
     const q = { x: this.pos[0], y: this.pos[1], half: (WALK.GROUND_HALF + ahead) * u, top, bottom: Math.min(mn[2], this.foot) - 5 * u,
       reach: (WALK.REACH + ahead) * u, z0: this.foot + WALK.STEP * u, z1: this.foot + WALK.HEAD * u };
+    // The follow camera: is anything between the figure and where the camera wants to be?
+    if (this.follow && this.fig) {
+      const from = this.followAt(), to = V3.add(from, V3.scale(this.ctx.camera.dir, this.settings.followDist * u));
+      q.ray = { from, to, half: FOLLOW.RAY * u };
+    }
     const r = await renderer.probe(q);
     if (!r) return null;
     // Ground cells by row and column, and the walls as a list of hit points.
     const G = PROBE.ground, cell = (2 * q.half) / G;
     const walls = [];
     for (let i = 0; i < r.walls.length; i += 4) if (r.walls[i + 3] > 0) walls.push(r.walls[i], r.walls[i + 1], r.walls[i + 2]);
-    return { x0: q.x - q.half, y1: q.y + q.half, cell, G, g: r.ground, walls };
+    return { x0: q.x - q.half, y1: q.y + q.half, cell, G, g: r.ground, walls, ray: q.ray ? r.ray ?? Infinity : null };
   }
 
   // Highest ground within radius r of p that is no higher than `below`, or null (nothing there,
@@ -253,7 +346,13 @@ export class Walker {
     // After a real fall, the view comes back to the horizontal. Unless it already points well down,
     // it first jerks down to the angle in this.jerk, to feel the impact.
     const fell = (this.fallFrom - g) / this.u;
-    if (this.entryFall || fell > WALK.STEP) {
+    // The figure lands with a crouch, deeper the further it fell (from the top of a jump).
+    if (this.fig) {
+      const drop = (Math.max(this.fig.peak ?? this.foot, this.foot) - g) / this.u;
+      if (!this.entryFall && drop > 0.2) this.fig.impact = Math.max(this.fig.impact, Math.min(1, 0.3 + drop / 4));
+      this.fig.peak = null;
+    }
+    if ((this.entryFall || fell > WALK.STEP) && !this.follow) {
       const p = this.ctx.camera.pitch, fade = (WALK.DIP_FADE * Math.PI) / 180;
       const dip = ((WALK.DIP * Math.PI) / 180) * Math.min(1, fell / WALK.DIP_HEIGHT);
       this.jerk = p < 0 ? dip : p < fade ? p + dip * (1 - p / fade) : false;
@@ -271,7 +370,7 @@ export class Walker {
     // Keep a look in flight; each one replaces the map when it arrives, unless the walker has
     // been moved back since (gen).
     const gen = this.gen;
-    this.look(this.foot + WALK.HEAD * u).then((m) => { if (m && this.active && gen === this.gen) this.map = m; });
+    this.look(this.foot + WALK.HEAD * u).then((m) => { if (m && this.active && gen === this.gen) { this.map = m; if (m.ray != null) this.clear = m.ray; } });
     if (!this.map) return;
 
     // Horizontal movement: the velocity (m/s) eases towards what the keys ask for.
@@ -340,7 +439,11 @@ export class Walker {
     this.bobHeight += ((moved > 0.1 ? (run ? WALK.BOB_RUN : WALK.BOB) : 0) - this.bobHeight) * (1 - Math.exp(-dt / WALK.BOB_EASE));
     this.bobPhase = (this.bobPhase + 2 * Math.PI * (run ? WALK.BOB_RUN_RATE : WALK.BOB_RATE) * dt) % (2 * Math.PI);
     this.bob = this.bobHeight * Math.sin(this.bobPhase) * u;
-    if (this.jerk) {
+    if (this.follow) {
+      // The camera stays as it is; the figure crouches (figureMotion), then takes off.
+      if (this.crouch && (this.crouch -= dt) <= 0) { this.crouch = 0; if (fly) this.kick(WALK.LIFT); }
+      this.figureMotion(dt, p0, p);
+    } else if (this.jerk) {
       camera.pitch = this.jerk + (camera.pitch - this.jerk) * Math.exp(-dt / WALK.JERK);
       if (this.jerk - camera.pitch < 0.003) { camera.pitch = this.jerk; this.jerk = false; this.level = !this.crouch; }
     } else if (this.crouch) {
@@ -353,7 +456,7 @@ export class Walker {
       camera.pitch *= Math.exp(-dt / 0.15);
       if (camera.pitch < 0.003) { camera.pitch = 0; this.level = false; }
     }
-    this.updateCamera();
+    this.updateCamera(dt);
   }
 
   // Moves the walker by d (model units) in short steps, sliding along walls: each step is pushed
@@ -394,8 +497,106 @@ export class Walker {
     this.ctx.fade();
   }
 
-  updateCamera() {
-    const { camera } = this.ctx, eye = [this.pos[0], this.pos[1], this.foot + (WALK.EYE * this.u) + this.lag + this.bob];
-    camera.target = V3.sub(eye, V3.scale(camera.dir, camera.distance));
+  // The camera: at the walker's eyes, or following the figure. dt: seconds since the last frame,
+  // 0 to put the follow camera where it should be at once.
+  updateCamera(dt = 0) {
+    const { camera } = this.ctx, u = this.u;
+    if (!this.follow || !this.fig) {
+      camera.target = V3.sub(this.eye, V3.scale(camera.dir, camera.distance));
+      return;
+    }
+    // As far as asked, unless something is in the way (what the last look saw along the ray).
+    const want = this.settings.followDist * u, clear = Number.isFinite(this.clear) ? this.clear - FOLLOW.CLEAR * u : Infinity;
+    const d = Math.max(FOLLOW.NEAREST * u, Math.min(want, clear));
+    if (!dt || !this.camDist) this.camDist = d;
+    else this.camDist += (d - this.camDist) * (1 - Math.exp(-dt / (d < this.camDist ? FOLLOW.IN : FOLLOW.OUT)));
+    camera.target = this.followAt();
+    camera.distance = this.camDist;
+    this.showFigure();
   }
+
+  // Where the follow camera looks (model units): above the figure, easing after steps as the eye does.
+  followAt() { return [this.pos[0], this.pos[1], this.foot + this.lag + FOLLOW.AT * this.u]; }
+
+  // ---------------------------------------------------------------------------------------------
+  // The figure (follow view)
+
+  // A figure for the follow view, facing the way the camera looks.
+  startFigure() {
+    const f = this.ctx.camera.forward, l = Math.hypot(f[0], f[1]);
+    const heading = l > 1e-6 ? Math.atan2(f[1], f[0]) : this.ctx.camera.yaw + Math.PI;
+    this.fig = { heading, turn: 0, roll: 0, phase: 0, speed: 0, air: 0, rise: 0, fly: this.settings.fly && !this.grounded ? 1 : 0, crouch: 0, impact: 0, t: 0, shown: null, colour: '' };
+    this.clear = Infinity;
+    this.camDist = 0;
+  }
+
+  hideFigure() {
+    const R = this.ctx.renderer;
+    if (this.fig?.shown && R) R.setActor(null, FOLLOW.SLOT);
+    this.fig = null;
+  }
+
+  // How the figure moves this frame, from how the walker moved: from p0 to p (model units) in dt.
+  figureMotion(dt, p0, p) {
+    const F = this.fig;
+    if (!F || !dt) return;
+    const u = this.u, ease = (tau) => 1 - Math.exp(-dt / tau);
+    const v = Math.hypot(p[0] - p0[0], p[1] - p0[1]) / u / dt; // m/s, really covered
+    F.t += dt;
+    // The top of a jump or fall (flying, or rising with E, the figure comes down gently).
+    if (this.grounded || this.settings.fly || this.climbing) F.peak = this.grounded ? F.peak : null;
+    else F.peak = Math.max(F.peak ?? this.foot, this.foot);
+    // Turning to the way it goes, and leaning into the turn as a runner does.
+    const before = F.heading;
+    if (v > 0.2) F.heading = wrap(F.heading + wrap(Math.atan2(p[1] - p0[1], p[0] - p0[0]) - F.heading) * ease(FOLLOW.TURN));
+    const rate = wrap(F.heading - before) / dt;
+    const share = FOLLOW.LEAN[0] + (FOLLOW.LEAN[1] - FOLLOW.LEAN[0]) * smooth(2.2, 3.6, v);
+    F.roll += (Math.max(-FOLLOW.MAX_ROLL, Math.min(FOLLOW.MAX_ROLL, share * Math.atan((v * rate) / WALK.GRAVITY))) - F.roll) * ease(FOLLOW.ROLL);
+    // Striding: in time with the ground covered.
+    const onFoot = this.grounded && !this.climbing;
+    F.speed += ((onFoot ? v : 0) - F.speed) * ease(0.12);
+    F.phase = (F.phase + 2 * Math.PI * Math.min(MAX_CADENCE, F.speed / strideLength(F.speed)) * dt) % (2 * Math.PI);
+    // In the air (after the ledge's moment), going up or down; or hovering, with Fly on.
+    const flying = this.settings.fly && !this.grounded, airborne = !this.grounded && !flying && (this.vz > 0 || this.air > WALK.LEDGE);
+    F.air += ((airborne ? 1 : 0) - F.air) * ease(0.08);
+    F.rise += ((this.vz > 0 ? 1 : 0) - F.rise) * ease(0.15);
+    F.fly += ((flying ? 1 : 0) - F.fly) * ease(0.25);
+    // Crouching: landing, or about to take off.
+    F.impact *= Math.exp(-dt / 0.18);
+    F.crouch += (Math.max(this.crouch ? 1 : 0, this.grounded ? F.impact : 0) - F.crouch) * ease(0.05);
+    F.flySpeed = flying ? v : 0;
+  }
+
+  // Draws the figure where the walker is, in its pose (or hides it, with the camera too near).
+  showFigure() {
+    const F = this.fig, R = this.ctx.renderer, u = this.u;
+    if (!F || !R) return;
+    if (this.camDist < FOLLOW.HIDE * u) {
+      if (F.shown) { R.setActor(null, FOLLOW.SLOT); F.shown = null; }
+      return;
+    }
+    const pose = posePerson({ phase: F.phase, gait: Math.min(1, F.speed / 1.2), run: smooth(2.2, 3.6, F.speed), air: F.air, rise: F.rise, fly: F.fly,
+      crouch: F.crouch, idle: (1 - Math.min(1, F.speed / 0.4)) * (1 - F.air) * (1 - F.fly), speed: F.flySpeed || 0, t: F.t });
+    const colour = this.ctx.colour?.() || PERSON_COLOUR, geo = posedPersonGeometry(colour, pose);
+    // Hovering drifts up and down a little.
+    const z = this.foot + 0.03 * F.fly * Math.sin(2 * Math.PI * 0.4 * F.t) * u;
+    const c = Math.cos(F.heading), s = Math.sin(F.heading), cr = Math.cos(F.roll), sr = Math.sin(F.roll);
+    const fx = [c, s, 0], left = [-s * cr, c * cr, -sr], up = [-s * sr, c * sr, cr];
+    const m = [fx[0] * u, fx[1] * u, 0, 0, left[0] * u, left[1] * u, left[2] * u, 0, up[0] * u, up[1] * u, up[2] * u, 0, this.pos[0], this.pos[1], z, 1];
+    // Redrawn only when it has moved: standing still, the shadows and shading stay as they are
+    // between the slow breaths.
+    const last = F.shown, key = colour.join();
+    if (last && last.colour === key && m.every((x, i) => Math.abs(x - last.m[i]) < 1e-9 * (1 + Math.abs(x))) && maxMove(geo.pos, last.pos) < 0.0015) return;
+    if (!last || last.colour !== key) R.setActor(geo, FOLLOW.SLOT);
+    else R.setActorShape(geo, FOLLOW.SLOT);
+    R.setActorPose(m, true, FOLLOW.SLOT);
+    F.shown = { m, pos: geo.pos, colour: key };
+  }
+}
+
+// How far the furthest of the vertices a and b moved (m, the figure's own).
+function maxMove(a, b) {
+  let d = 0;
+  for (let i = 0; i < a.length; i++) d = Math.max(d, Math.abs(a[i] - b[i]));
+  return d;
 }
