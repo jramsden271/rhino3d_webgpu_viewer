@@ -34,7 +34,7 @@
     </span>
     <button class="btn icon wx-btn" id="btnWeather" title="Weather data source" aria-label="Weather data source"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="sun"><circle cx="15" cy="9" r="3.6"/><path d="M15 2.6v1.2M20.4 4.6l-.85.85M21.4 9h-1.2M9.6 4.6l.85.85"/></g><path class="cloud" d="M6.8 20h8.7a3.6 3.6 0 0 0 .3-7.2 5 5 0 0 0-9.5 1.4A2.9 2.9 0 0 0 6.8 20Z"/></svg></button>
     <button class="btn icon res-btn" id="btnResultsFiles" title="Attach files: weather (EPW) and results files" aria-label="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4v12.5a4 4 0 0 1-8 0V7a2.5 2.5 0 0 1 5 0v8"/></svg></button>
-    <button class="btn icon msg-btn" id="btnMessages" title="No messages" aria-label="Messages"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 5.5 2.5 7.5 2.5 7.5h-17S6 15 6 9.5Z"/><path d="M10 20.5a2.3 2.3 0 0 0 4 0"/></svg><span class="msg-count" id="msgCount" hidden></span></button>
+    <button class="btn icon msg-btn" id="btnMessages" title="No messages" aria-label="Messages" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 5.5 2.5 7.5 2.5 7.5h-17S6 15 6 9.5Z"/><path d="M10 20.5a2.3 2.3 0 0 0 4 0"/></svg><span class="msg-count" id="msgCount" hidden></span></button>
     <input type="file" id="fileInput" accept=".3dm" hidden>
   </header>
   <!-- The Date and Time widgets: dropdowns under their buttons in the top bar. -->
@@ -479,7 +479,7 @@
         <dt>Inspect</dt><dd>Click an object to select it and see its details · Shift-click to add or remove · <kbd>H</kbd> hide selected · <kbd>Esc</kbd> to clear</dd>
         <dt>File</dt><dd>Click the file name (top left) for properties, the north angle, saving a copy and reverting changes</dd>
         <dt>Location</dt><dd>The pin (top left) sets the site location from its list: a weather file, the Rhino file, a city or a custom location · the sun-and-cloud button next to it picks the weather data source, shown in the <b>Weather</b> panel · <b>?</b> in Set location explains the choices</dd>
-        <dt>Messages</dt><dd>The bell (top left) keeps the messages about this model, until you dismiss them or open another model</dd>
+        <dt>Messages</dt><dd>The bell (top left, shown while there are any) keeps the messages about this model, until you dismiss them or open another model</dd>
         <dt>Colours</dt><dd>Double-click a layer in the Layers panel, or right-click it for Edit colour or Edit material: display colour in Shaded view, material and magic material in Rendered view · <b>Magic ✨</b> in the render mode menu turns magic materials on or off · select an object to change its own colour or material source</dd>
         <dt>Blocks</dt><dd>The Blocks widget lists the blocks in use · its eye hides every copy of a block · its tag chooses a magic block to replace it, and where its sub-elements get their colour and material · right-click for more</dd>
         <dt>Focus</dt><dd>Double-click a surface · double-click empty space to zoom extents</dd>

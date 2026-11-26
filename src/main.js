@@ -6934,7 +6934,7 @@ function clearNotices() {
 
 // The bell's window keeps every notice about the open model, after it has left the screen, until
 // it is dismissed there or another model loads. A notice repeated moves to the top instead of
-// appearing twice.
+// appearing twice. The bell shows only while there are messages (its window, if open, stays).
 const messages = []; // oldest first
 let messagesDialog = null;
 
@@ -6955,6 +6955,7 @@ function dismissMessage(message) {
 
 function syncMessages() {
   const n = messages.length;
+  $('btnMessages').hidden = !n && !messagesDialog;
   $('msgCount').hidden = !n;
   $('msgCount').textContent = n > 99 ? '99+' : n;
   $('btnMessages').title = !n ? 'No messages' : n === 1 ? '1 message' : `${n} messages`;
@@ -7002,6 +7003,7 @@ function openMessages() {
   messagesDialog.result.then((v) => {
     messagesDialog = null;
     if (v === 'all') messages.slice().forEach(dismissMessage);
+    syncMessages();
   });
 }
 
