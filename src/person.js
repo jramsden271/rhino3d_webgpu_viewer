@@ -282,7 +282,7 @@ export function posePerson(m = {}) {
     let arm = { swing: -gait * (mix(0.32, 0.55, run) * sp - run * 0.1) + idle * 0.03 * Math.sin(TAU * 0.07 * t + i), spread: 0, elbow: gait * mix(0.15 + 0.25 * Math.max(0, -sp), 1.25 + 0.25 * Math.max(0, -sp), run) };
     // In the air: tucked going up, then arms out coming down.
     if (air > 0) {
-      const up = { leg: { swing: i ? 0.3 : 0.6, spread: 0.05, knee: i ? 0.9 : 1.2, foot: 0.3 }, arm: { swing: 0.5, spread: 0.3, elbow: 0.5 } };
+      const up = { leg: { swing: i ? 0.5 : 0.85, spread: 0.05, knee: i ? 1.3 : 1.6, foot: 0.3 }, arm: { swing: 0.5, spread: 0.3, elbow: 0.5 } };
       const down = { leg: { swing: i ? 0.05 : 0.35, spread: 0.12, knee: i ? 0.3 : 0.6, foot: 0.2 }, arm: { swing: 0.25, spread: 1.0 + 0.08 * Math.sin(7 * t + 2 * i), elbow: 0.35 } };
       const to = (a, b) => Object.fromEntries(Object.keys(a).map((k) => [k, mix(a[k], b[k], rise)]));
       const L = to(down.leg, up.leg), A = to(down.arm, up.arm);
@@ -297,12 +297,12 @@ export function posePerson(m = {}) {
       arm = Object.fromEntries(Object.keys(arm).map((k) => [k, mix(arm[k], A[k], fly)]));
     }
     // Crouching: hips and knees bend, the feet stay flat.
-    leg.swing += 0.55 * crouch; leg.knee += 1.15 * crouch;
-    arm.swing += 0.3 * crouch; arm.elbow += 0.3 * crouch;
+    leg.swing += 0.8 * crouch; leg.knee += 1.6 * crouch;
+    arm.swing += 0.4 * crouch; arm.elbow += 0.4 * crouch;
     legs.push(leg); arms.push(arm);
   }
   return {
-    lean: gait * mix(0.04, 0.16, run) + 0.35 * crouch + fly * 0.45 * move + lean,
+    lean: gait * mix(0.04, 0.16, run) + 0.5 * crouch + fly * 0.45 * move + lean,
     shift: [0, shiftY], breath: idle * 0.004 * Math.sin(TAU * 0.23 * t), plant: air < 0.5 && fly < 0.5, legs, arms,
   };
 }
