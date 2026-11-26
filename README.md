@@ -43,7 +43,7 @@ The file can be copied anywhere (a project folder, a network drive, an email) an
 | Pedestrian mode | Camera button: Walk · drag to look · wheel zooms (field of view; in the follow view, the camera's distance) · Walk panel: View · touch: drag on the left half to walk, on the right to look | `4` · `W` `A` `S` `D` or arrows to walk · `Shift` to run · `Space` jump · hold `E` / `Q` to rise / sink · `C` eye level or follow view · `T` torch · `Esc` to stop |
 | Lights panel · add a lamp at the cursor · remove added lamps | Toolbar: Tools → Lights | `G` · `B` · `Shift+B` |
 | Thermal comfort panel (UTCI where the selected person stands) | Toolbar: Tools → UTCI | `U` |
-| Messages about this model · dismiss one or all | Bell, top left | |
+| Messages about this model · dismiss one or all | Bell, top left (shown while there are any) | |
 | Cameras | Toolbar: camera button | `1` Top · `2` Elevation · `3` Perspective · `4` Walk |
 | Render mode: Shaded (layer/object colours), Clay, Rendered (materials) | Toolbar: render mode button | `M` cycles |
 | Edges · Curves · Magic · Animations · Pictures · Ambient occlusion · X-ray · Stray geometry (only when found) | Toolbar: render mode button | `E` · `C` · none · none · none · `O` · `X` · none |
