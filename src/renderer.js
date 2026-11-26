@@ -1493,6 +1493,14 @@ export class Renderer {
     this[slot] = { geo, gpu, bg, count: geo.idx.length, pose: null, shadows: false, version: 0, glow: [0, 0, 0], posOut: new Float32Array(n * 3), nrmOut: new Int16Array(n * 4) };
   }
 
+  // New positions and normals for an actor (a figure moving its limbs), taking effect with the next
+  // setActorPose. With other vertices and triangles than it has, it is made again (setActor).
+  setActorShape(geo, slot = 'actor') {
+    const A = this[slot];
+    if (!A || A.geo.pos.length !== geo.pos.length || A.count !== geo.idx.length) { this.setActor(geo, slot); return; }
+    A.geo = { ...A.geo, pos: geo.pos, nrm: geo.nrm };
+  }
+
   // The actors placed in the view (setActorPose), each slot's.
   posedActors() { return [...(this.actorSlots || [])].map((k) => this[k]).filter((A) => A?.pose); }
 
@@ -2269,19 +2277,23 @@ export class Renderer {
   // Vegetation (by its layer's magic material, even with the Magic button off) is left out, so
   // people walk through trees. With q.water, water (likewise) is left out too, and drawn on its
   // own into a third part: water, GROUND_RES² texels as ground, the highest water below q.top
-  // (the car sinks in it). Resolves to { ground, walls, water } (Float32Arrays, 4 floats per texel),
+  // (the car sinks in it). With q.ray ({ from, to, half }, model units), a narrow view looks from
+  // `from` towards `to`, half wide each way, as far as `to`: ray is how far along it the nearest
+  // surface is, or null for none (the follow camera keeps clear of walls with it). Vegetation is
+  // left out of that too. Resolves to { ground, walls, water, ray } (Float32Arrays, 4 floats per texel),
   // or null at once when the previous probe has not been read back yet (or later, if the GPU
   // rejected this one).
   probe(q) {
     if (this.probeBusy || !this.batches.length) return Promise.resolve(null);
     this.probeBusy = true;
-    const dev = this.device, G = PROBE.ground, W = PROBE.wallW, H = PROBE.wallH, rows = G + H + G, used = q.water ? rows : G + H, U = GPUBufferUsage;
+    const dev = this.device, G = PROBE.ground, W = PROBE.wallW, H = PROBE.wallH, R = PROBE.ray, rows = G + H + G + R, U = GPUBufferUsage;
+    const rayRow = q.water ? G + H + G : G + H, used = q.ray ? rayRow + R : q.water ? G + H + G : G + H;
     if (!this.probeTex) {
       const RA = GPUTextureUsage.RENDER_ATTACHMENT;
       this.probeTex = dev.createTexture({ size: [G, rows], format: 'rgba32float', usage: RA | GPUTextureUsage.COPY_SRC });
       this.probeDepth = dev.createTexture({ size: [G, rows], format: DEPTH, usage: RA });
       this.probeRead = dev.createBuffer({ size: G * 16 * rows, usage: U.MAP_READ | U.COPY_DST });
-      this.probeBufs = [0, 1, 2, 3, 4].map(() => dev.createBuffer({ size: FRAME_SIZE, usage: U.UNIFORM | U.COPY_DST }));
+      this.probeBufs = [0, 1, 2, 3, 4, 5].map(() => dev.createBuffer({ size: FRAME_SIZE, usage: U.UNIFORM | U.COPY_DST }));
       this.probeBGs = null;
     }
     // Rebuilt when the object flags buffer is replaced (it grows with the model).
@@ -2295,11 +2307,21 @@ export class Renderer {
       const eye = [q.x, q.y, zm];
       views.push({ vp: M4.mul(M4.ortho(hh, q.reach / hh, 0, q.reach), M4.lookAt(eye, [q.x + dx, q.y + dy, zm], [0, 0, 1])), rect: [k * W, G, W, H] });
     });
-    views.forEach((v, i) => dev.queue.writeBuffer(this.probeBufs[i], 0, Float32Array.from(v.vp)));
+    // The ray: an orthographic view along it, from its start.
+    let ray = null;
+    if (q.ray) {
+      const d = V3.sub(q.ray.to, q.ray.from), len = V3.len(d);
+      if (len > 0) {
+        const dir = V3.scale(d, 1 / len), up = Math.abs(dir[2]) > 0.95 ? [0, 1, 0] : [0, 0, 1];
+        ray = { from: q.ray.from, dir, len };
+        views.push({ vp: M4.mul(M4.ortho(q.ray.half, 1, 0, len), M4.lookAt(q.ray.from, q.ray.to, up)), rect: [0, rayRow, R, R], bg: 5 });
+      }
+    }
+    views.forEach((v, i) => dev.queue.writeBuffer(this.probeBufs[v.bg ?? i], 0, Float32Array.from(v.vp)));
 
     const solid = this.batches.filter((b) => b.visible && b.kind === 'mesh' && b.special !== MAT_VEGETATION && !(q.water && b.special === MAT_WATER));
     // The water, seen from above as the ground is.
-    if (q.water) views.push({ vp: views[0].vp, rect: [0, G + H, G, G], bg: 0, batches: this.batches.filter((b) => b.visible && b.kind === 'mesh' && b.special === MAT_WATER) });
+    if (q.water) views.splice(5, 0, { vp: views[0].vp, rect: [0, G + H, G, G], bg: 0, batches: this.batches.filter((b) => b.visible && b.kind === 'mesh' && b.special === MAT_WATER) });
     // Should the GPU reject this work, the read-back buffer still holds the previous result (for
     // somewhere else): resolve null then, so the walker asks again rather than trusting it.
     dev.pushErrorScope('validation');
@@ -2335,7 +2357,15 @@ export class Renderer {
       this.probeRead.unmap();
       for (let k = 0; k < 4; k++) for (let r = 0; r < H; r++)
         walls.set(all.subarray(((G + r) * G + k * W) * 4, ((G + r) * G + (k + 1) * W) * 4), ((k * H + r) * W) * 4);
-      return { ground: all.subarray(0, G * G * 4), walls, water: q.water ? all.subarray((G + H) * G * 4, (G + H + G) * G * 4) : null };
+      // The ray: the nearest surface it sees, as a distance along it.
+      let hit = null;
+      if (ray) for (let r = 0; r < R; r++) for (let c = 0; c < R; c++) {
+        const i = ((rayRow + r) * G + c) * 4;
+        if (all[i + 3] <= 0) continue;
+        const d = V3.dot(V3.sub([all[i], all[i + 1], all[i + 2]], ray.from), ray.dir);
+        if (hit == null || d < hit) hit = Math.max(0, d);
+      }
+      return { ground: all.subarray(0, G * G * 4), walls, water: q.water ? all.subarray((G + H) * G * 4, (G + H + G) * G * 4) : null, ray: hit };
     }, () => null).finally(() => { this.probeBusy = false; });
   }
 
@@ -2588,4 +2618,4 @@ export class Renderer {
   }
 }
 
-export const PROBE = { ground: 128, wallW: 32, wallH: 16, groundBatch: 64, groundTile: 1024 };
+export const PROBE = { ground: 128, wallW: 32, wallH: 16, ray: 8, groundBatch: 64, groundTile: 1024 };

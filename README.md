@@ -40,7 +40,7 @@ The file can be copied anywhere (a project folder, a network drive, an email) an
 | Zoom extents | Double-click empty space | `F` |
 | Rotate the view | Drag the compass (bottom left) | |
 | Face north, east, south or west | Compass: click the N or a tick | |
-| Pedestrian mode | Camera button: Walk · drag to look · wheel zooms (field of view) · touch: drag on the left half to walk, on the right to look | `4` · `W` `A` `S` `D` or arrows to walk · `Shift` to run · `Space` jump · hold `E` / `Q` to rise / sink · `T` torch · `Esc` to stop |
+| Pedestrian mode | Camera button: Walk · drag to look · wheel zooms (field of view; in the follow view, the camera's distance) · Walk panel: View · touch: drag on the left half to walk, on the right to look | `4` · `W` `A` `S` `D` or arrows to walk · `Shift` to run · `Space` jump · hold `E` / `Q` to rise / sink · `C` eye level or follow view · `T` torch · `Esc` to stop |
 | Lights panel · add a lamp at the cursor · remove added lamps | Toolbar: Tools → Lights | `G` · `B` · `Shift+B` |
 | Thermal comfort panel (UTCI where the selected person stands) | Toolbar: Tools → UTCI | `U` |
 | Messages about this model · dismiss one or all | Bell, top left | |
@@ -98,7 +98,7 @@ open it again. If the model has no location by then, the sun stays off. They are
 model, so they are not undoable and are not written to a saved copy.
 
 **Pedestrian mode** walks round the model at eye height (1.5 m). Pick **Walk** in the camera
-list, or press `5`, from any view. Then, as in
+list, or press `4`, from any view. Then, as in
 Street View, the figure follows the cursor and a soft yellow circle marks the surface under
 it. Click to start there: the view fades through black and you stand on the ground at that
 spot, looking level in the same direction. Click a wall and you stand at its foot, on your side,
@@ -117,6 +117,20 @@ view, from 10° to 75°; it goes back to normal when you stop walking.
 `Space` jumps (about 0.6 m, then gravity brings you down). Holding `E` rises and `Q` sinks
 at a steady 2 m/s (6 m/s with `Shift`), ignoring gravity while held; letting go of `E` drops
 you again, and `Q` stops on the ground.
+
+The **follow view** (**View** in the Walk panel, or `C` to switch) shows a figure of you from a
+camera behind and above it, as in many games, instead of seeing from your eyes. Dragging swings
+the camera round the figure, and it stays where you leave it; the keys walk the way the camera
+looks, as at eye level, and the figure turns to face the way it goes. The wheel moves the camera
+nearer or further (1.2 to 20 m; 5 m to start with). Anything solid between the camera and the
+figure (a wall, a ceiling, the ground) brings the camera in front of it, and it goes back out
+once clear; trees don't. The figure moves with you: it strides in time with the ground it
+covers, breaking into a run at running speeds, leans into turns, tucks its legs on a jump,
+throws its arms out as it falls, crouches on landing (deeper the further it fell), hovers with
+its legs trailing when flying, and breathes and shifts its weight when standing still. It takes
+the colour of the person you walk as, and casts shadows. The view is remembered with the other
+walk settings. The comfort widgets, the torch and stopping as a person still go by where you
+stand and the way you face, not the camera.
 
 On a touch screen, a faint thumb stick sits at the left. Drag anywhere on the left half of the view to walk: the stick comes up under your finger, slow near its middle and full speed at its rim, and pushing well past the rim runs. Drag on the right half to look; both thumbs can work at once. A tap on either half still selects.
 
@@ -983,6 +997,7 @@ of your own, and the last three also need `vendor/`. Behaviour in the browser is
 | `node tools/test-sun.js` | Checks the sun path diagram |
 | `node tools/test-exposure.js` | Checks the analysis meshes and sun exposure periods |
 | `node tools/test-person.js` | Checks the person figures: facing outwards, size, standing on the ground |
+| `node tools/test-figure.js` | Checks the walking figure's poses: the same mesh in every pose, feet on the ground, stride, run, breathing |
 | `node tools/test-strays.js` | Checks which objects are taken for stray geometry |
 | `node tools/make-tree-test.js` | Writes `samples/tree-test.3dm`: floating canopies on sloping ground (one at an overhang) and flat tree symbols, for checking magic trees |
 | `node tools/test-wind.js` | Checks the wind grid round a model, the inlet profile, the solid cells and the results map |
@@ -1006,7 +1021,7 @@ src/mesh.js              meshes made for analysis: join, weld, split long edges,
 src/exposure.js          sun exposure: the times in a period, and the surface to test from a layer
 src/wind.js              Wind (CFD-lite): the grid round the model, the model in cells, the widget and its map
 src/lbm.js               the lattice Boltzmann wind solver (WebGPU compute)
-src/person.js            the person drawn in the model, standing or sitting on a stool
+src/person.js            the person drawn in the model, standing or sitting on a stool; the walking figure's poses
 src/skyview.js           sky view: the hemicube layout, sky view factors, and the fisheye picture
 src/epw.js               EnergyPlus weather files: location and hourly weather by date and time
 src/clouds.js            cloud cover, sun and sky strength from the weather file; clear-sky models
@@ -1019,7 +1034,7 @@ src/demo.js              the demo model, as base64 (written by tools/make-demo.j
 src/materials.js         magic materials: keyword rules and default colours
 src/camera.js            Z-up orbit / pan / zoom camera, matching Rhino's named views
 src/toolmenu.js          toolbar menus: a button with a popup that takes any content (ToolbarMenu), a list of choices (ChoiceList)
-src/walk.js              pedestrian mode: walking, ground following, steps, falls
+src/walk.js              pedestrian mode: walking, ground following, steps, falls, the follow view
 src/main.js              file loading, input, layer panel, toolbar
 tools/                   development helpers (local server, Node test scripts)
 ```

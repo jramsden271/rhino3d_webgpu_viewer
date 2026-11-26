@@ -323,6 +323,10 @@
     </div>
     <div class="sun-body" data-full>
       <div class="field">
+        <div class="field-label"><span>View</span></div>
+        <select id="walkView" title="Where you see from: your eyes, or a camera following a figure of you (C)"><option value="eye">Eye level</option><option value="follow">Follow</option></select>
+      </div>
+      <div class="field">
         <div class="field-label"><span>Speed</span><output id="walkSpeedOut"></output></div>
         <input type="range" id="walkSpeed" min="0.5" max="15" step="0.1" title="Walking speed. Shift runs at three times this speed">
       </div>
@@ -435,7 +439,7 @@
     </div>
   </div>
   <div id="notices" class="notices"></div>
-  <div id="walkHint" class="chrome walk-hint" hidden><span class="touch-only">Drag on the left to walk · drag on the right to look · Exit in the Walk panel to stop</span><span class="keys-only"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys to walk · drag to look · <kbd>Shift</kbd> to run · <kbd>Space</kbd> jump · <kbd>E</kbd><kbd>Q</kbd> up and down · wheel to zoom · <kbd>T</kbd> torch · <kbd>Esc</kbd> to stop</span></div>
+  <div id="walkHint" class="chrome walk-hint" hidden><span class="touch-only">Drag on the left to walk · drag on the right to look · Exit in the Walk panel to stop</span><span class="keys-only"><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys to walk · drag to look · <kbd>Shift</kbd> to run · <kbd>Space</kbd> jump · <kbd>E</kbd><kbd>Q</kbd> up and down · wheel to zoom · <kbd>C</kbd> view · <kbd>T</kbd> torch · <kbd>Esc</kbd> to stop</span></div>
   <div id="driveHint" class="chrome walk-hint" hidden><span class="touch-only">GO and BRK to drive, &lsaquo; &rsaquo; to steer · drag the view to look · Exit in the Drive panel to stop</span><span class="keys-only"><kbd>W</kbd><kbd>S</kbd> accelerate and brake · <kbd>A</kbd><kbd>D</kbd> steer · <kbd>S</kbd> with <kbd>A</kbd> or <kbd>D</kbd> handbrake · <kbd>Space</kbd> horn · <kbd>T</kbd> headlights · <kbd>F</kbd> get out · <kbd>C</kbd> camera · <kbd>R</kbd> reset · drag to look · <kbd>Esc</kbd> to stop</span></div>
   <div id="walkPlaceHint" class="chrome walk-hint" hidden>Click where to start walking · drag to move the view · <kbd>Esc</kbd> to cancel</div>
   <div class="walk-frame"></div>

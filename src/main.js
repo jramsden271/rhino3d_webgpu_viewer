@@ -19,7 +19,7 @@ import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RA
 import { Camera, movementRules } from './camera.js';
 import { ChoiceList, ToolbarMenu } from './toolmenu.js';
 import { RowSelection } from './listselect.js';
-import { WALK, Walker } from './walk.js';
+import { FOLLOW, WALK, Walker } from './walk.js';
 import { DRIVE_CAMS, Driver } from './drive.js';
 import { EXPOSURE_FULL, MAX_LAMPS, MSAA, Renderer, lampShadowPlan, shadowCascades } from './renderer.js';
 import { DEMO_3DM } from './demo.js';
@@ -124,6 +124,7 @@ const walker = new Walker({
     syncPersonPanel(); syncComfortPanel(); syncSkyViewPanel(); syncPersonCard();
   },
   notice: (text, ms = 0) => notice(text, false, ms),
+  colour: () => walkerColour(),
   fade: () => { const f = $('walkFade'); f.classList.add('on'); requestAnimationFrame(() => requestAnimationFrame(() => f.classList.remove('on'))); },
 });
 // Drive mode: a car and a chase camera (drive.js). It shares the walker's ways in and out: the
@@ -166,6 +167,8 @@ if (prefs.walk) {
   walker.settings.collide = prefs.walk.collide !== false;
   walker.settings.fly = prefs.walk.fly === true;
   if (prefs.walk.speed > 0) walker.settings.speed = Math.min(WALK.MAX_SPEED, Math.max(WALK.MIN_SPEED, prefs.walk.speed));
+  if (prefs.walk.view === 'follow') walker.settings.view = 'follow';
+  if (prefs.walk.followDist > 0) walker.settings.followDist = Math.min(FOLLOW.MAX_DIST, Math.max(FOLLOW.MIN_DIST, prefs.walk.followDist));
 }
 const BIG_FILE = 150e6; // above this, go straight to the 64-bit reader
 let renderer = null, model = null, layerOn = [];
@@ -4201,7 +4204,7 @@ function setHeading(yaw) {
   if (viewNow === 'sun' && !moving()) return; // the sun sets the Sun view's direction
   const eye = camera.eye;
   camera.yaw = yaw;
-  if (walker.active) camera.target = V3.sub(eye, V3.scale(camera.dir, camera.distance));
+  if (walker.active && !walker.follow) camera.target = V3.sub(eye, V3.scale(camera.dir, camera.distance));
   redraw();
 }
 
@@ -4410,8 +4413,14 @@ function shownLamps() {
   if (driver.active && model) return on;
   if (!state.torch || !walker.active || !model) return on;
   const u = 1 / (METRES_PER_UNIT[model.units] || 1);
-  const hand = V3.add(camera.eye, V3.add(V3.scale(camera.right, 0.2 * u), V3.scale(camera.up, -0.3 * u)));
-  return [{ name: 'Torch', p: hand, dir: camera.forward, inner: 9, outer: 20, rgb: [1, 0.94, 0.84], power: 20, range: 40 }, ...on];
+  // In your hand: below and to the right of your eyes, or the figure's, in the follow view.
+  let hand = V3.add(camera.eye, V3.add(V3.scale(camera.right, 0.2 * u), V3.scale(camera.up, -0.3 * u))), dir = camera.forward;
+  if (walker.follow) {
+    const [fx, fy] = walker.facing, at = walker.eye;
+    hand = [at[0] + (fx * 0.3 + fy * 0.2) * u, at[1] + (fy * 0.3 - fx * 0.2) * u, at[2] - 0.4 * u];
+    dir = V3.norm([fx, fy, -0.15]);
+  }
+  return [{ name: 'Torch', p: hand, dir, inner: 9, outer: 20, rgb: [1, 0.94, 0.84], power: 20, range: 40 }, ...on];
 }
 
 function toggleLightsPanel() {
@@ -4542,7 +4551,7 @@ function onKey(e) {
   const k = e.key.toLowerCase();
   // Pedestrian mode: movement keys walk, Esc stops; other shortcuts still work.
   if (walker.active) {
-    if (walker.key(e, true)) { e.preventDefault(); return; }
+    if (walker.key(e, true)) { e.preventDefault(); if (k === 'c') { syncWalkPanel(); savePrefs(); } return; }
     // F within 5 m of the parked car gets back in, as walking into it does.
     if (k === 'f' && driver.parked && !e.repeat) { if (driver.near(walker.pos, 5)) { e.preventDefault(); enterVehicle(); return; } }
     if (k === 'escape') { e.preventDefault(); leaveWalk(); return; }
@@ -4922,7 +4931,8 @@ function bindDrivePanel() {
 function showWalkHelp() {
   Dialog.open({ title: 'Walking', html: true, width: 420, body: `<p><b>Walk</b> in the camera list, or <kbd>4</kbd>, starts walking. The figure then follows the cursor, with a yellow circle on the spot below it: click to stand there, with your eyes 1.5 m above the ground (on a wall, you stand at its foot, on your side). Until you click you can still move the view; <kbd>Esc</kbd> cancels. With a perspective camera already within 3 m of the ground, you start walking where you are. Closing this panel does not stop you: pick Walk again to bring it back.</p>
     <p>On a touch screen, drag on the left half of the view to walk: a thumb stick comes up under your finger, slow near its middle and full speed at its rim, and pushing well past the rim runs. Drag on the right half to look, with both thumbs at once if you like. <b>Exit</b> in this panel stops walking.</p>
-    <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys to walk · drag to look · <kbd>Shift</kbd> to run · <kbd>Space</kbd> to jump · hold <kbd>E</kbd> to rise and <kbd>Q</kbd> to sink · wheel to zoom · <kbd>T</kbd> torch · <kbd>Esc</kbd> or another camera to stop</p>
+    <p><kbd>W</kbd><kbd>A</kbd><kbd>S</kbd><kbd>D</kbd> or arrow keys to walk · drag to look · <kbd>Shift</kbd> to run · <kbd>Space</kbd> to jump · hold <kbd>E</kbd> to rise and <kbd>Q</kbd> to sink · wheel to zoom · <kbd>C</kbd> to change the view · <kbd>T</kbd> torch · <kbd>Esc</kbd> or another camera to stop</p>
+    <p><b>View</b>: <b>Eye level</b> sees from your eyes. <b>Follow</b> sees a figure of you from a camera behind it, as in many games: drag to swing the camera round it, and the wheel to move the camera nearer or further. The keys walk the way the camera looks, and the figure turns to face the way it goes. The camera comes in front of a wall or floor between it and the figure, but not trees.</p>
     <p>You climb steps and anything up to 1 m high; higher obstacles block the way and you slide along them. Over a drop you pause for a moment, then fall; a fall with nothing below takes you back to where you last stood. Hidden layers and vegetation are walked through.</p>
     <p><b>Speed</b>: Shift runs at three times it · <b>Collision detection</b> off walks through walls (you still follow the ground) · <b>Fly</b> turns gravity off, lifting you a few metres if you are standing: you hover where <kbd>E</kbd> and <kbd>Q</kbd> leave you, stay level off edges, and <kbd>Space</kbd> does not jump. Whether you are standing in sunlight shows in the Thermal comfort panel (<b>UTCI</b> on the toolbar).</p>` });
 }
@@ -4935,6 +4945,7 @@ function syncWalkPanel() {
   $('walkSpeedOut').classList.toggle('running', shiftDown);
   $('walkCollide').checked = S.collide;
   $('walkFly').checked = S.fly;
+  $('walkView').value = S.view;
 }
 
 function bindWalkPanel() {
@@ -4942,6 +4953,7 @@ function bindWalkPanel() {
   $('walkSpeed').addEventListener('input', () => { S.speed = +$('walkSpeed').value; changed(); });
   $('walkCollide').addEventListener('change', () => { S.collide = $('walkCollide').checked; changed(); canvas.focus(); });
   $('walkFly').addEventListener('change', () => { S.fly = $('walkFly').checked; if (S.fly) walker.lift(); changed(); canvas.focus(); });
+  $('walkView').addEventListener('change', () => { walker.setView($('walkView').value); changed(); canvas.focus(); });
   $('walkHelp').addEventListener('click', showWalkHelp);
   $('walkExit').addEventListener('click', () => { if (walker.active) leaveWalk(); });
   $('walkClose').addEventListener('click', () => { $('walkPanel').hidden = true; canvas.focus(); });
@@ -5079,7 +5091,7 @@ function analysisPoint() {
   if (!model) return null;
   syncSubject();
   const p = cardPerson();
-  if (!p && (walker.active || driver.active)) return { eye: [...camera.eye], who: 'you', posture: driver.active ? 'sitting' : 'standing', facing: 'side' };
+  if (!p && (walker.active || driver.active)) return { eye: walker.active ? walker.eye : [...camera.eye], who: 'you', posture: driver.active ? 'sitting' : 'standing', facing: 'side' };
   if (!p) return null;
   return personPoint(p);
 }
@@ -5183,6 +5195,11 @@ function placePersonAt(e) {
 // the way they face, glowing under the cursor and when selected. While walking, the person you
 // walk as is hidden: you are them. Checked each frame; each is redrawn only when something about it changes.
 const figures = new Map(); // slot -> { key, posture }
+// The figure you walk as in the follow view (walk.js): coloured as the person you walk as is.
+function walkerColour() {
+  const p = state.walkPerson != null ? personById(state.walkPerson) : null;
+  return p && state.person.colour === 'utci' && peopleUtci.has(p.id) ? ColourScales.colour(ColourScales.preferred('utci'), peopleUtci.get(p.id)) : PERSON_COLOUR;
+}
 let figuresShown = false;
 function syncPersonFigures() {
   if (!renderer) return;
@@ -5330,8 +5347,8 @@ function leaveWalkPerson(spot) {
   const p = state.walkPerson != null ? personById(state.walkPerson) : null;
   if (!p) return null;
   p.at = [...spot];
-  const fw = camera.forward;
-  if (Math.hypot(fw[0], fw[1]) > 1e-6) setFacingToward(p, fw[0], fw[1]);
+  const fw = walker.facing;
+  setFacingToward(p, fw[0], fw[1]);
   return p;
 }
 
