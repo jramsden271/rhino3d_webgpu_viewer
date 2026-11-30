@@ -46,7 +46,7 @@ The file can be copied anywhere (a project folder, a network drive, an email) an
 | Messages about this model · dismiss one or all | Bell, top left (shown while there are any) | |
 | Cameras | Toolbar: camera button | `1` Top · `2` Elevation · `3` Perspective · `4` Walk |
 | Render mode: Shaded (layer/object colours), Clay, Rendered (materials) | Toolbar: render mode button | `M` cycles |
-| Edges · Curves · Magic · Animations · Pictures · Ambient occlusion · X-ray · Stray geometry (only when found) | Toolbar: render mode button | `E` · `C` · none · none · none · `O` · `X` · none |
+| Edges · Curves · Magic · Animations · Pictures · Hatches (only when the model has some) · Ambient occlusion · X-ray · Stray geometry (only when found) | Toolbar: render mode button | `E` · `C` · none · none · none · none · `O` · `X` · none |
 | Layers · Blocks · Date widget · Time widget | Toolbar | `L` · `K` · `S` · none |
 | Weather widget · everything under Weather in the render mode menu on or off | Toolbar: Tools → Weather · its sun and cloud icon | |
 | Results files · CFD streamlines | File icon, top left · Toolbar: Results | |
@@ -370,6 +370,15 @@ hidden objects and layer visibility) back to how it is in the file. The cameras 
 **Pictures** (on by default): images embedded in the file, such as those placed with the Picture
 command in Rhino, are shown on their surfaces, as they are and unlit. Turn **Pictures** off in the
 render mode menu to show only the plain surfaces. They are not shown in X-ray mode.
+
+**Hatches** (on by default): Rhino's hatches (filled areas) are filled solid in their display
+colour, whatever their pattern; some models draw roads, paving and plots with them rather than with
+surfaces. They count as surfaces: you can walk on them and the analyses see them. A hatch is drawn
+a few millimetres above its plane, so it shows over a surface in the same plane, and a hatch brought
+to the front in Rhino over one sent to the back (`HATCH` in `src/extract.js`). **Hatches** in the
+render mode menu, listed only when the model has some, turns them off. rhino3dm gives a hatch's plane
+but not its boundary, so the boundary curves are read from the hatch's encoded data and filled with
+[earcut](https://github.com/mapbox/earcut) (`src/hatch.js`).
 
 **Stray geometry**: a model more than 100 km across is almost always a site with a few objects left
 far from it by mistake (a line 100 km up, a point at 0,0 in a model in site coordinates). When one
@@ -877,7 +886,7 @@ you walk.
 - Analysis meshes with vertex colours keep their colours.
 - Hidden objects, layout (page space) objects and block definitions themselves are skipped.
 - Point and spot lights light the model (see [Lights](#lights)).
-- Not shown: annotations, text, dimensions, hatches, other light types, textures.
+- Not shown: annotations, text, dimensions, hatch patterns (hatches are filled solid), other light types, textures.
 
 ### Polysurfaces need render meshes
 
@@ -909,7 +918,8 @@ double precision before conversion, so there is no jitter when zoomed in.
 The sources in `src/` are ES modules: `main.js` imports what it uses, and so on down. The page has
 no framework. The one development dependency is [esbuild](https://esbuild.github.io/), which
 bundles the modules into the single built file; a library from npm can be added the same way
-(`npm install <name>`, then `import` it), and esbuild bundles it in too.
+(`npm install <name>`, then `import` it), and esbuild bundles it in too. The one such library is
+[earcut](https://github.com/mapbox/earcut) (ISC licence), which fills hatches.
 
 ### Terms
 
@@ -999,6 +1009,7 @@ of your own, and the last three also need `vendor/`. Behaviour in the browser is
 | `node tools/test-person.js` | Checks the person figures: facing outwards, size, standing on the ground |
 | `node tools/test-figure.js` | Checks the walking figure's poses: the same mesh in every pose, feet on the ground, stride, run, breathing |
 | `node tools/test-strays.js` | Checks which objects are taken for stray geometry |
+| `node tools/test-hatch.js [file.3dm]` | Checks how hatches are filled (boundaries, holes, islands); with a file, reads its hatches as the viewer does and reports how many filled and how long it took |
 | `node tools/make-tree-test.js` | Writes `samples/tree-test.3dm`: floating canopies on sloping ground (one at an overhang) and flat tree symbols, for checking magic trees |
 | `node tools/test-wind.js` | Checks the wind grid round a model, the inlet profile, the solid cells and the results map |
 | `node tools/test-skyview.js` | Checks the sky view factors against skies with known answers, the surroundings on level ground, and the fisheye layout |
@@ -1014,6 +1025,7 @@ dist/index.html          the built viewer, the only file anyone needs (git-ignor
 build.js                 bundles src/main.js and its imports with esbuild, and inlines it, style.css and rhino3dm (JS and both WASM builds) into dist/
 src/index.html, style.css  page and UI
 src/magicblocks.js       magic block library and how an instance is placed
+src/hatch.js             hatches filled: their boundary curves read from the hatch's encoding, triangulated
 src/extract.js           .3dm -> GPU batches (colours, blocks, curves, edges), sorted into grid cells so each view draws only the cells it can see
 src/renderer.js          WebGPU renderer (reverse-Z depth, 4x MSAA, GPU picking, cascaded shadows)
 src/sun.js               solar position, sun direction and colour
