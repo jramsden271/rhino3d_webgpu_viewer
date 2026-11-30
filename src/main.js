@@ -39,7 +39,7 @@ const canvas = $('gfx');
 //   and weather choices, its weather and results files, and the changes made to its model and how it is
 //   viewed (readStored). Lamps added in the viewer are not kept.
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('3dm-viewer') || '{}'); } catch (e) { return {}; } })();
-const savePrefs = () => { try { localStorage.setItem('3dm-viewer', JSON.stringify({ mode: state.mode, showEdges: state.showEdges, showCurves: state.showCurves, ao: state.ao, specials: state.specials, animations: state.animations, pictures: state.pictures, walk: walker.settings, drive: driver.settings, comfortWind: state.comfort.wind, comfortClouds: state.comfort.clouds, comfortPosture: state.comfort.posture, skyViewMode: state.skyView.mode, skyViewSunPath: state.skyView.sunPath, colourScales: ColourScales.choices, cloudSpeed: clouds.speed, sideWidth: state.sideWidth, dateMode: state.dateMode, timeMode: state.timeMode, personColour: state.person.colour, theme: state.theme })); } catch (e) { /* storage unavailable */ } };
+const savePrefs = () => { try { localStorage.setItem('3dm-viewer', JSON.stringify({ mode: state.mode, showEdges: state.showEdges, showCurves: state.showCurves, ao: state.ao, specials: state.specials, animations: state.animations, pictures: state.pictures, hatches: state.hatches, walk: walker.settings, drive: driver.settings, comfortWind: state.comfort.wind, comfortClouds: state.comfort.clouds, comfortPosture: state.comfort.posture, skyViewMode: state.skyView.mode, skyViewSunPath: state.skyView.sunPath, colourScales: ColourScales.choices, cloudSpeed: clouds.speed, sideWidth: state.sideWidth, dateMode: state.dateMode, timeMode: state.timeMode, personColour: state.person.colour, theme: state.theme })); } catch (e) { /* storage unavailable */ } };
 
 const state = {
   devMode: false, // the secret developer mode: five quick clicks on the home screen's logo; never saved, so a refresh ends it
@@ -103,6 +103,7 @@ state.ao = typeof prefs.ao === 'boolean' ? prefs.ao : true;
 state.specials = typeof prefs.specials === 'boolean' ? prefs.specials : true; // the render mode menu's Magic item
 state.animations = typeof prefs.animations === 'boolean' ? prefs.animations : true; // and its Animations item
 state.pictures = typeof prefs.pictures === 'boolean' ? prefs.pictures : true; // and its Pictures item
+state.hatches = typeof prefs.hatches === 'boolean' ? prefs.hatches : true; // and its Hatches item (hatch.js)
 state.showStrays = false; // and its Stray geometry item: per model, off whenever one opens (see findStrays)
 const STUDIO = { top: [0.93, 0.94, 0.95, 1], bottom: [0.78, 0.8, 0.84, 1] };
 let lastInput = performance.now();
@@ -624,8 +625,11 @@ async function openSceneNow(sources, opts) {
     // Stray geometry item is ticked: built again without it, so it is in no extents or culling cells.
     state.showStrays = m.showStrays = false;
     m.strays = findStrays(m, STRAY_RADIUS_M / (METRES_PER_UNIT[m.units] || 1));
-    if (m.strays.size) {
-      showBusy('Leaving out stray geometry', 0.9);
+    // Hatches, filled (hatch.js): built again without them when the render menu's Hatches is off.
+    m.hasHatches = m.objects.some((o) => o.hatch) || [...m.defs.values()].some((d) => d.entries.some((e) => e.hatch));
+    m.showHatches = state.hatches;
+    if (m.strays.size || (m.hasHatches && !m.showHatches)) {
+      showBusy(m.strays.size ? 'Leaving out stray geometry' : 'Leaving out hatches', 0.9);
       await new Promise((r) => setTimeout(r, 20));
       m.batches = buildBatches(m);
     }
@@ -712,6 +716,16 @@ function reportStrays() {
   const n = model.strays.size;
   if (!n) return;
   notice(`This model contains ${n.toLocaleString()} element${n > 1 ? 's' : ''} more than ${STRAY_RADIUS_M / 1000} km from the model centre. ${n > 1 ? 'These have' : 'This has'} been hidden to maintain performance. You can turn ${n > 1 ? 'these' : 'it'} back on by enabling 'Stray geometry' in the render menu.`);
+}
+
+// The render menu's Hatches item: the batches are built again with the hatches, or without.
+async function toggleHatches() {
+  state.hatches = !state.hatches;
+  savePrefs();
+  syncToolbar();
+  if (!model?.hasHatches) return;
+  model.showHatches = state.hatches;
+  await rebuildModel();
 }
 
 // The render menu's Stray geometry item: the batches are built again with the stray geometry, or without.
@@ -3938,14 +3952,14 @@ function windMeshes() {
     if (!def || depth > 24 || active.has(defId)) return;
     active.add(defId);
     for (const e of def.entries) {
-      if (!shown(e.ai.layer)) continue;
+      if (!shown(e.ai.layer) || (e.hatch && !state.hatches)) continue;
       if (e.k === 'inst') walk(e.idef, mulRM(xf, e.xf), depth + 1, active);
       else if (e.k === 'mesh') for (const p of e.parts) out.push({ pos: p.pos, idx: p.idx, xf });
     }
     active.delete(defId);
   };
   model.objects.forEach((o, i) => {
-    if (objectOff(i) || !shown(o.ai.layer)) return;
+    if (objectOff(i) || !shown(o.ai.layer) || (o.hatch && !state.hatches)) return;
     if (o.k === 'mesh') for (const p of o.parts) out.push({ pos: p.pos, idx: p.idx, xf: o.xf });
     else if (o.k === 'inst') walk(o.idef, o.xf, 0, new Set());
   });
@@ -6083,6 +6097,7 @@ const RENDER_TOGGLES = [
   { id: 'specials', label: 'Magic ✨', title: 'Magic materials: water, glass, vegetation, grass, road, paving and ground looks, set per layer, and a faint natural variation on other surfaces (Rendered view; Clay view shows only the water). Off: plain material colours only.' },
   { id: 'animations', label: 'Animations', title: 'Water ripples, drifting clouds and the flow along CFD streamlines. Off: they stand still, and the view is only redrawn when something changes, which saves the graphics card work on large models.' },
   { id: 'pictures', label: 'Pictures', title: 'Pictures embedded in the model, such as those placed with the Picture command in Rhino, shown on their surfaces. Off: only the plain surfaces.' },
+  { id: 'hatches', label: 'Hatches', title: 'Hatches (filled areas), filled solid in their colour whatever their pattern: some models draw roads and paving with them. They count as surfaces for walking and the analyses. Only listed when the model has some.' },
   { id: 'ao', label: 'Ambient occlusion', hint: 'O', title: 'Ambient occlusion: soft shading in corners and recesses' },
   { id: 'xray', label: 'X-ray', hint: 'X' },
   { id: 'showStrays', label: 'Stray geometry', title: 'Objects far from the rest of the model, left out when it opened as they are almost certainly modelling errors. Only listed when the model has some.' },
@@ -6094,6 +6109,7 @@ function bindModeMenu() {
     if (id.startsWith('view-')) { const item = id.slice(5); setWeatherView(item, !state.view[item]); }
     else if (id === 'specials') toggleSpecials();
     else if (id === 'showStrays') toggleStrays();
+    else if (id === 'hatches') toggleHatches();
     else if (RENDER_TOGGLES.some((t) => t.id === id)) toggle(id);
     else setMode(+id);
   } });
@@ -6110,6 +6126,7 @@ function syncModeMenu() {
   modeList?.setActive(String(state.mode));
   for (const { id } of RENDER_TOGGLES) modeList?.setChecked(id, !!state[id]);
   if (modeList) modeList.item('showStrays').hidden = !model?.strays?.size;
+  if (modeList) modeList.item('hatches').hidden = !model?.hasHatches;
   $('modeName').textContent = name;
   $('btnMode').title = `${title} (M changes it)`;
 }

@@ -8,6 +8,7 @@
 
 import { V3 } from './math.js';
 import { MAT_VEGETATION, matchLayer } from './materials.js';
+import { hatchMesh } from './hatch.js';
 import { addMagicLayers, magicFlat, magicMeshes, magicPlacement, magicSource } from './magicblocks.js';
 
 const MAX_BATCH_VERTS = 4_000_000;
@@ -23,6 +24,11 @@ export const METRES_PER_UNIT = { Millimeters: 0.001, Centimeters: 0.01, Meters: 
 // objects' centres) is taken for a modelling error, such as a line left far off or a point at 0,0 in a
 // model in site coordinates. Only looked for in a model more than twice this across. See findStrays.
 export const STRAY_RADIUS_M = 50_000;
+// Hatches are lifted off their plane, so they show over a surface in the same plane: by LIFT_M,
+// and LIFT_STEP_M more for each of LIFT_STEPS bands of display order (Rhino's Bring to front and
+// Send to back), so of two overlapping hatches the one in front shows. Millimetres: float32
+// positions resolve about 0.1 mm a couple of kilometres from the origin.
+export const HATCH = { LIFT_M: 0.003, LIFT_STEP_M: 0.001, LIFT_STEPS: 8 };
 export const enumName = (e) => (e && e.constructor ? e.constructor.name.replace(/^[A-Za-z]+_/, '') : String(e));
 const rgbOf = (c) => [c.r / 255, c.g / 255, c.b / 255];
 
@@ -514,6 +520,28 @@ export async function extractScene(rhino, doc, onProgress, originOverride = null
   };
   const MESH_TYPES = ['Brep', 'Extrusion', 'Mesh', 'SubD'];
 
+  // Hatches: filled flat (hatch.js), their positions set once every hatch's display order is known
+  // (liftHatches). top: a top-level object (moved to the origin), not in a block definition.
+  const hatches = [];
+  const hatchPart = (g, a, top) => {
+    const h = hatchMesh(rhino, g, sampleCurve);
+    if (!h) { skip('unsupported', 'Hatch'); return null; }
+    const n = h.pos.length / 3, nrm = new Float32Array(n * 3);
+    for (let i = 0; i < n; i++) nrm.set(h.up, i * 3);
+    const part = { pos: null, nrm, idx: h.idx, col: null, uv: null, edges: null };
+    hatches.push({ part, h, order: a.displayOrder || 0, top });
+    return part;
+  };
+  const liftHatches = () => {
+    const orders = [...new Set(hatches.map((x) => x.order))].sort((a, b) => a - b), rank = new Map(orders.map((o, i) => [o, i]));
+    for (const { part, h, order, top } of hatches) {
+      const band = orders.length > 1 ? Math.round((rank.get(order) / (orders.length - 1)) * (HATCH.LIFT_STEPS - 1)) : 0;
+      const lift = (HATCH.LIFT_M + HATCH.LIFT_STEP_M * band) / fileMpu, pos = new Float32Array(h.pos.length);
+      for (let i = 0; i < h.pos.length; i++) pos[i] = (h.pos[i] + h.up[i % 3] * lift) * k - (top ? origin[i % 3] : 0);
+      part.pos = pos;
+    }
+  };
+
   // Block definitions are converted once (local coordinates), including nested ones.
   // Entries: { k: 'inst' | 'mesh' | 'line' | 'point', ai, src (object id in the file), type, ... }
   const idefTable = doc.instanceDefinitions(), defs = new Map();
@@ -533,6 +561,7 @@ export async function extractScene(rhino, doc, onProgress, originOverride = null
       if (tn === 'InstanceReference') { getIdef(g.parentIdefId); def.entries.push({ ...base, k: 'inst', idef: g.parentIdefId, xf: scaledXf(g) }); }
       else if (tn === 'Curve') { const s = []; sampleCurve(g, s); def.entries.push({ ...base, k: 'line', segs: Float64Array.from(s, (v) => v * k) }); }
       else if (tn === 'Point') def.entries.push({ ...base, k: 'point', p: Float64Array.from(g.location, (v) => v * k) });
+      else if (tn === 'Hatch') { const part = hatchPart(g, a, false); if (part) def.entries.push({ ...base, k: 'mesh', hatch: true, parts: [part] }); }
       else {
         const parts = meshParts(g, tn, false);
         for (const p of parts) delete p.uv; // pictures are shown on top-level objects only
@@ -588,6 +617,10 @@ export async function extractScene(rhino, doc, onProgress, originOverride = null
       Object.assign(it, { k: 'mesh', parts: meshParts(g, tn, true) });
       const mat = materials[ai.ms === 1 ? ai.mi : layers[ai.layer]?.material];
       if (!mat?.picture) for (const p of it.parts) delete p.uv;
+    } else if (tn === 'Hatch') {
+      const part = hatchPart(g, a, true);
+      if (!part) continue;
+      Object.assign(it, { k: 'mesh', hatch: true, parts: [part] });
     } else if (tn === 'Light') {
       readLight(g, ai);
       continue;
@@ -597,6 +630,8 @@ export async function extractScene(rhino, doc, onProgress, originOverride = null
     }
     items.push(it);
   }
+  liftHatches();
+  stats.hatches = hatches.length;
   return { origin, boxOrigin: originOverride ? null : boxOrigin, units: enumName(doc.settings().modelUnitSystem), layers, materials, magicLayers, defs, items,
     stats, location: readLocation(doc), views: readNamedViews(doc, origin), objects: items, lights };
 }
@@ -622,7 +657,7 @@ export function pictureSurfaces(scene) {
   return out;
 }
 
-const TYPE_LABEL = { Brep: 'Polysurface', Extrusion: 'Extrusion', Mesh: 'Mesh', SubD: 'SubD', InstanceReference: 'Block instance', Curve: 'Curve', Point: 'Point' };
+const TYPE_LABEL = { Brep: 'Polysurface', Extrusion: 'Extrusion', Mesh: 'Mesh', SubD: 'SubD', InstanceReference: 'Block instance', Curve: 'Curve', Point: 'Point', Hatch: 'Hatch' };
 const xformOf = (t) => new Float64Array([t.m00, t.m01, t.m02, t.m03, t.m10, t.m11, t.m12, t.m13, t.m20, t.m21, t.m22, t.m23, t.m30, t.m31, t.m32, t.m33]);
 export const mulRM = (a, b) => {
   const o = new Float64Array(16);
@@ -859,6 +894,7 @@ export function buildBatches(scene) {
     const seed = seedOf(xf[3], xf[7], xf[11]), sources = SUB_SOURCES[subSetting(idefId)];
     for (const e of def.entries) {
       if (e.k === 'inst' && !blockShown(e.idef)) continue;
+      if (e.hatch && scene.showHatches === false) continue;
       const look = resolveLook(scene, sources ? { ...e.ai, ...sources } : e.ai, parentLook);
       const ls = [...new Set([...layerChain, e.ai.layer])].sort((a, b) => a - b);
       if (layers[e.ai.layer]) layers[e.ai.layer].count++;
@@ -877,6 +913,10 @@ export function buildBatches(scene) {
 
   items.forEach((it, objId) => {
     if (scene.strays?.has(objId) && !scene.showStrays) return; // left out, keeping its box (see findStrays)
+    if (it.hatch && scene.showHatches === false) { // left out (Hatches off in the render menu), with nothing to show
+      it.min = [Infinity, Infinity, Infinity]; it.max = [-Infinity, -Infinity, -Infinity]; it.triangles = 0;
+      return;
+    }
     rec = it;
     it.magicXf = null;
     it.min = [Infinity, Infinity, Infinity]; it.max = [-Infinity, -Infinity, -Infinity]; it.triangles = 0;

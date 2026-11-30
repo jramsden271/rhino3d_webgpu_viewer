@@ -88,7 +88,8 @@ export function exposureSunDirs(times, loc) {
 }
 
 // The meshes of a layer's objects: [{ pos, idx, xf }], one list for each object (a block
-// instance's geometry is all on its layer here). skip(i): leave out object i.
+// instance's geometry is all on its layer here). skip(i): leave out object i. Hatches are left out
+// while they are not shown (model.showHatches false).
 export function exposureLayerMeshes(model, layer, skip) {
   const out = [];
   const walk = (defId, xf, list, depth, active) => {
@@ -96,13 +97,14 @@ export function exposureLayerMeshes(model, layer, skip) {
     if (!def || depth > 24 || active.has(defId)) return;
     active.add(defId);
     for (const e of def.entries) {
+      if (e.hatch && model.showHatches === false) continue;
       if (e.k === 'inst') walk(e.idef, mulRM(xf, e.xf), list, depth + 1, active);
       else if (e.k === 'mesh') for (const p of e.parts) list.push({ pos: p.pos, idx: p.idx, xf });
     }
     active.delete(defId);
   };
   model.objects.forEach((o, i) => {
-    if (o.ai.layer !== layer || skip(i)) return;
+    if (o.ai.layer !== layer || skip(i) || (o.hatch && model.showHatches === false)) return;
     const list = [];
     if (o.k === 'mesh') for (const p of o.parts) list.push({ pos: p.pos, idx: p.idx, xf: o.xf });
     else if (o.k === 'inst') walk(o.idef, o.xf, list, 0, new Set());
