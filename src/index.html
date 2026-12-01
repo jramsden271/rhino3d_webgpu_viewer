@@ -41,12 +41,11 @@
   </header>
   <!-- The Date and Time widgets: dropdowns under their buttons in the top bar. -->
   <section id="datePanel" class="chrome panel sun-panel drop-widget" hidden aria-label="Date">
-    <div class="panel-head">
-      <span><span id="dateTitle" title="Right-click for the solstices and equinoxes, or your own dates"></span></span>
-      <span class="panel-actions"><button class="x" id="dateMode"></button><button class="x" id="dateClose" aria-label="Close the Date widget" title="Close (S)">×</button></span>
-    </div>
-    <div class="sun-body" data-full>
-      <div class="field" id="dateSliderField" title="Right-click for the solstices and equinoxes, or your own dates"><input type="range" id="dateDay" min="1" max="365" step="1" aria-label="Date"></div>
+    <div class="sun-body">
+      <div class="drop-row">
+        <div class="field" id="dateSliderField" title="Right-click for the solstices and equinoxes, or your own dates"><input type="range" id="dateDay" min="1" max="365" step="1" aria-label="Date"></div>
+        <span class="drop-tools"><button class="x" id="dateMode"></button></span>
+      </div>
       <div class="pick-body" id="datePicker">
         <div class="pick-month">
           <button class="pick-nav" id="dayPickPrev" aria-label="Previous month" title="Previous month"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 6-6 6 6 6"/></svg></button>
@@ -58,12 +57,11 @@
     </div>
   </section>
   <section id="timePanel" class="chrome panel sun-panel drop-widget" hidden aria-label="Time">
-    <div class="panel-head">
-      <span><span id="timeTitle" title="Right-click for solar noon, or your own times"></span><span class="panel-sum" id="timeZone"></span></span>
-      <span class="panel-actions"><button class="x" id="timePlay"></button><button class="x" id="timeMode"></button><button class="x" id="timeClose" aria-label="Close the Time widget" title="Close">×</button></span>
-    </div>
-    <div class="sun-body" data-full>
-      <div class="field" id="timeSliderField" title="Right-click for solar noon, or your own times"><input type="range" id="dateHour" min="0" max="24" step="0.0833" aria-label="Time"></div>
+    <div class="sun-body">
+      <div class="drop-row">
+        <div class="field" id="timeSliderField" title="Right-click for solar noon, or your own times"><input type="range" id="dateHour" min="0" max="24" step="0.0833" aria-label="Time"></div>
+        <span class="drop-tools"><span class="zone" id="timeZone" title="The location's offset from UTC"></span><button class="x" id="timePlay"></button><button class="x" id="timeMode"></button></span>
+      </div>
       <div class="pick-body" id="timePicker">
         <div class="clock-head">
           <button class="clock-part" id="timePickH" title="Choose the hour"></button><span class="clock-colon">:</span><button class="clock-part" id="timePickM" title="Choose the minute"></button>

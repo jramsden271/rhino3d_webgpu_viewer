@@ -2663,10 +2663,9 @@ function syncDatePanel() {
   $('dateDay').max = daysInYear(EPW_YEAR);
   $('dateDay').value = S.doy;
   $('dateHour').value = S.hour;
-  // The toolbar buttons and the widgets' titles read the date and the time ("9 June", "09:00"),
-  // and the clocks' hands show it.
-  $('dateLabel').textContent = $('dateTitle').textContent = dayFull(doy);
-  $('timeLabel').textContent = $('timeTitle').textContent = fmtClock(S.hour);
+  // The toolbar buttons read the date and the time ("9 June", "09:00"), and the clocks' hands show it.
+  $('dateLabel').textContent = dayFull(doy);
+  $('timeLabel').textContent = fmtClock(S.hour);
   $('timeZone').textContent = activeLocation() ? fmtUtc(S.utcOffset) : '';
   const mins = Math.round(S.hour * 60) % 1440;
   for (const h of document.querySelectorAll('.clock-h')) h.setAttribute('transform', `rotate(${((mins / 2) % 360).toFixed(1)} 12 12)`);
@@ -2678,7 +2677,7 @@ function syncDatePanel() {
   if (timePick) syncTimePicker();
 }
 
-// The Date and Time widgets' title-bar buttons: slider or picker, and for the time, run through the day.
+// The Date and Time widgets' buttons: slider or picker, and for the time, run through the day.
 const HEAD_ICONS = {
   slider: '<svg viewBox="0 0 12 12" aria-hidden="true"><path d="M1.2 6h2M6.8 6h4"/><circle cx="4.9" cy="6" r="1.8"/></svg>',
   calendar: '<svg viewBox="0 0 12 12" aria-hidden="true"><rect x="1.75" y="2.5" width="8.5" height="7.75" rx="1"/><path d="M1.75 5.2h8.5M4.2 1.2v2.4M7.8 1.2v2.4"/></svg>',
@@ -2966,7 +2965,7 @@ function bindDateWeather() {
   $('dateDay').addEventListener('input', (e) => setSun({ doy: +e.target.value }));
   $('dateHour').addEventListener('input', (e) => setSun({ hour: +e.target.value }));
   for (const id of ['dateDay', 'dateHour']) $(id).addEventListener('change', saveViewState);
-  // Right-click the date or time slider for its usual values, and the user's own. Those are kept
+  // Right-click the date or time (its toolbar button or slider) for its usual values, and the user's own. Those are kept
   // for this machine, for every model; + adds the value showing, × removes one. Values are whole
   // numbers: the day of the year, or the minute of the day.
   const presetMenu = ({ key, fixed, now, name, go, valid }) => {
@@ -2982,12 +2981,11 @@ function bindDateWeather() {
     };
     return open;
   };
-  // Each slider's whole field takes the menu, and so does the minimised widget's reading in the
-  // title bar, in place of its lock menu.
-  const onMenu = (ids, show) => {
-    for (const id of ids) ($(id).closest('.field') || $(id)).addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); show(e); });
+  // Each slider's whole field takes the menu, and so does its toolbar button.
+  const onMenu = (els, show) => {
+    for (const el of els) el.addEventListener('contextmenu', (e) => { e.preventDefault(); e.stopPropagation(); show(e); });
   };
-  onMenu(['dateDay', 'dateTitle'], (e) => {
+  onMenu([$('dateSliderField'), document.querySelector('[data-act="date"]')], (e) => {
     const fixed = [[3, 21, 'equinox'], [6, 21, 'solstice'], [9, 23, 'equinox'], [12, 21, 'solstice']].map(([m, d, what]) => {
       const v = dayOfYear(EPW_YEAR, m, d);
       return { v, label: `${dayFull(v)} · ${what}` };
@@ -2995,7 +2993,7 @@ function bindDateWeather() {
     presetMenu({ key: '3dm-viewer-dates', fixed, now: Math.round(state.sun.doy), name: dayFull, valid: (d) => d >= 1 && d <= 365,
       go: (doy) => setSun({ doy }) })([e.clientX, e.clientY]);
   });
-  onMenu(['dateHour', 'timeTitle'], (e) => {
+  onMenu([$('timeSliderField'), document.querySelector('[data-act="time"]')], (e) => {
     const noon = activeLocation() ? sunPosition().noon : null, clock = (m) => fmtClock(m / 60);
     const fixed = noon != null ? [{ v: Math.round(noon * 60), label: `Solar noon · ${fmtHour(noon)}` }] : [];
     presetMenu({ key: '3dm-viewer-times', fixed, now: Math.round(state.sun.hour * 60), name: clock, valid: (m) => m >= 0 && m <= 1440,
@@ -6899,8 +6897,6 @@ function bindUi() {
   bindTopBarFit();
   document.querySelector('[data-act="time"]').addEventListener('click', toggleTimePanel);
   bindCompass();
-  $('dateClose').addEventListener('click', () => state.datePanel && toggleDatePanel());
-  $('timeClose').addEventListener('click', () => state.timePanel && toggleTimePanel());
   $('layersClose').addEventListener('click', () => state.layers && toggle('layers'));
   $('layersHelp').addEventListener('click', showLayersHelp);
   bindLayerMenu();
@@ -6916,7 +6912,7 @@ function bindUi() {
   bindFileDialog();
   bindDateWeather();
   // Each widget's title carries its toolbar button's icon.
-  for (const [btn, panel] of [['[data-act="date"]', 'datePanel'], ['[data-act="time"]', 'timePanel'], ['#weatherQuick', 'weatherPanel'], ['[data-act="comfort"]', 'comfortPanel'],
+  for (const [btn, panel] of [['#weatherQuick', 'weatherPanel'], ['[data-act="comfort"]', 'comfortPanel'],
     ['#lightsQuick', 'lightsPanel'], ['[data-toggle="layers"]', 'layersPanel'], ['[data-toggle="blocks"]', 'blocksPanel'], ['#btnResults', 'streamlinesPanel'], ['#btnResults', 'mapPanel']]) {
     const title = $(panel).querySelector('.panel-head > span');
     title.classList.add('panel-title');
