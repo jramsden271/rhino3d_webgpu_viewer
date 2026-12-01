@@ -3,7 +3,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-const { Meshes, exposureTimes, exposureDays, exposureHours, exposureSunDirs, exposureSurface, exposureLayerMeshes, exposurePointEstimate, exposureSummary, dayOfYear } = { ...require('../src/sun.js'), ...require('../src/mesh.js'), ...require('../src/exposure.js') };
+const { Meshes, exposureTimes, exposureDays, exposureHours, exposureSunDirs, exposureSurface, exposureMeshes, exposurePointEstimate, exposureSummary, dayOfYear } = { ...require('../src/sun.js'), ...require('../src/mesh.js'), ...require('../src/exposure.js') };
 
 const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
 // Each edge of a mesh, with how many triangles use it.
@@ -100,7 +100,8 @@ const model = {
     { k: 'mesh', ai: { layer: 2 }, parts: [down], xf: null },
   ],
 };
-const objs = exposureLayerMeshes(model, 1, () => false);
+const onLayer1 = (o) => o.ai.layer === 1;
+const objs = exposureMeshes(model, onLayer1, () => false);
 assert.strictEqual(objs.length, 2);
 const s = exposureSurface(objs, { spacing: 1, flip: false, lift: 0.1, weldTol: 1e-6 });
 assert.ok(near(s.area, 16), 'both triangles');
@@ -109,7 +110,8 @@ for (let v = 0; v < s.nrm.length; v += 3) assert.ok(near(s.nrm[v + 2], 1, 1e-6),
 assert.ok(near(s.shown[2], 0.1, 1e-6), 'drawn in front');
 const f = exposureSurface(objs, { spacing: 1, flip: true, lift: 0.1, weldTol: 1e-6 });
 assert.ok(near(f.nrm[2], -1, 1e-6), 'flipped');
-assert.strictEqual(exposureLayerMeshes(model, 1, (i) => i === 0).length, 1, 'hidden objects left out');
+assert.strictEqual(exposureMeshes(model, onLayer1, (i) => i === 0).length, 1, 'hidden objects left out');
+assert.strictEqual(exposureMeshes(model, (o, i) => o.ai.layer === 1 || i === 2, () => false).length, 3, 'a layer and an object');
 assert.strictEqual(exposureSurface([], { spacing: 1, flip: false, lift: 0, weldTol: 1e-6 }).error, 'empty');
 assert.strictEqual(exposureSurface(objs, { spacing: 0.001, flip: false, lift: 0, weldTol: 1e-6 }).error, 'tooMany');
 
@@ -152,3 +154,26 @@ const circ = exposureSurface([[plot]], { points: 1e4, flip: false, lift: 0, weld
 assert.ok(nc > 5e3 && nc < 2e4, `about 10,000 points within the circle (${nc})`);
 
 console.log('exposure: all checks passed');
+
+// The sky dome: Tregenza's 145 patches cover the hemisphere; the cumulative sky puts each time's
+// sun in the patch it is in, and spreads the diffuse so a level surface open to the sky gets it all.
+{
+  const { skyPatches, exposureSkyMatrix, exposureAreaStats } = require('../src/exposure.js');
+  const patches = skyPatches(90);
+  assert.strictEqual(patches.length, 145);
+  assert.ok(near(patches.reduce((a, p) => a + p.omega, 0), 2 * Math.PI, 1e-9), 'the patches cover the hemisphere');
+  const times = exposureTimes({ days: [dayOfYear(2017, 6, 21)], hours: [0, 24], step: 60 });
+  const sky = exposureSkyMatrix(times, () => ({ directNormal: 500, diffuseHorizontal: 100 }), london, patches);
+  const up = exposureSunDirs(times, london).length;
+  assert.ok(near(sky.direct.reduce((a, v) => a + v, 0), 500 * up, 1e-6), 'every sun-up time in some patch');
+  assert.ok(near(sky.dhi, 100 * times.length, 1e-9));
+  const level = patches.reduce((a, p, i) => a + sky.diffuse[i] * Math.sin((p.alt * Math.PI) / 180), 0);
+  assert.ok(near(level, sky.dhi, 1e-6), 'a level surface open to the sky gets all the diffuse');
+  const st = exposureAreaStats({ pos: Float32Array.from([0, 0, 0, 2, 0, 0, 0, 2, 0]), idx: Uint32Array.from([0, 1, 2]) }, Float32Array.from([3, 3, 6]));
+  assert.ok(near(st.area, 2) && near(st.mean, 4) && st.max === 6, 'area statistics');
+}
+{
+  const { ColourScales } = require('../src/colourscales.js');
+  assert.deepStrictEqual([0.7, 1, 1.3, 2.1, 4, 7.5, 180, 1001].map((v) => ColourScales.roundUp(v)), [1, 1, 2, 2.5, 5, 10, 200, 2000]);
+}
+console.log('exposure: sky dome checks passed');

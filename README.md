@@ -244,7 +244,7 @@ Widgets can be arranged within the column:
     weather file.
   - **Thermal comfort** keeps its UTCI reading, with whether the camera is in sunlight or shade in
     place of the stress category.
-  - **Sun exposure** keeps its switch, progress and legend, with the button that picks the layer from the model in the title bar.
+  - **Sun exposure** keeps its switch, progress and legend.
   - **CFD streamlines** and **CFD map** keep their switch and legends.
   - **Layers** and **Blocks** keep a list up to 300 px tall, without the filter.
   - **Lights** and **Walk** keep their title bar. Walk's **Exit** stops walking, in either state.
@@ -606,12 +606,26 @@ ignoring cloud: the share of the times tested, while the sun is up, that the sun
 point. It needs a location. The results are drawn on the model, coloured from always shaded to
 always in sun (magma), and are not kept: they last until the settings change or the model closes.
 
-- **Surfaces** are a layer's objects: choose the layer, or press the picker and click an object
-  on it. Each object is tested on the side facing most nearly up (an object facing as much down as
+The widget has three tabs: **Select** (the surfaces), **Analyse** (the period and the grid) and
+**Results** (the areas in sun and shade, and the legend). A dot on Results marks new results there.
+The progress and messages show under every tab, and the last run's details (the times, points,
+spacing and seconds) under Analyse.
+
+- **Select** chooses the surfaces: any number of layers, ticked in the list of layers that hold
+  surfaces, and any number of objects, listed with their layers. The pencil by each list picks
+  from the model: press it, then click objects to add them (or their layers) or take them out
+  again, until Esc or the pencil again. **Add the selection** adds the objects selected in the
+  model, and × takes one out. Everything on the layers ticked is analysed, with the objects added.
+  Each object is tested on the side facing most nearly up (an object facing as much down as
   up, such as a closed solid or a wall, keeps its own sides); **Flip sides** tests the other side.
   **Ground/roof only** keeps just the faces within 45° of straight up (turned up, before any flip),
   leaving out walls and the like. While picking, a marker follows the surface under the cursor.
-- **Date span** and **Time span** are periods round the Date and Time widgets' date and time, shown beside each,
+- **Within** limits the surfaces to those within a distance (in plan) of a point, so part of a big
+  area can be tested at a fine spacing. Its target button picks the point on the model, with a
+  target cursor and a dashed ring at the Within distance following it, and the centre set now
+  and its ring in grey. Until a point is picked, the centre is where the first object was picked.
+  Picking one with Anywhere chosen sets Within to 25 m.
+- **Date span** and **Time span** (a single day and time to start with) are periods round the Date and Time widgets' date and time, shown beside each,
   both ends included. Every day in the dates is tested at the times, every **Interval** (5 to 60
   minutes), and the results follow the Date and Time widgets.
   - Date span: Single day; 1 week (±3 days: 15 August gives 12-18 August); 1 month (±15 days);
@@ -621,14 +635,22 @@ always in sun (magma), and are not kept: they last until the settings change or 
     day. They stop at midnight rather than running into the next day.
 - **Grid spacing** (0.1 to 10 m) is the most distance between the points tested. The objects'
   render meshes are joined and their long edges split until none is longer, so no meshing is
-  needed in Rhino. Edges sharper than 40° keep a normal for each side. A new layer starts at the
-  finest spacing that gives about 200,000 points.
+  needed in Rhino. Edges sharper than 40° keep a normal for each side. It starts at Medium; with a
+  spacing in metres chosen, a new choice of surfaces resets it to the finest that gives about
+  200,000 points.
 - What casts shadows is what is shown: hide a layer or an object and the results update without
   it. Materials more than 40% transparent do not cast shadows, as for the sun. Any change to the
   model (hidden objects, layers, moves between layers, materials, blocks, location or north)
   marks the results out of date, or recalculates them with Update automatically.
 - Under the results: the area analysed, and how much of it is in sun and shaded on average over
   the period (in m² and %, weighted by area).
+- **Show** (on Results) picks what the colours show. Time in sun always; with a weather file,
+  also irradiance (W/m², the mean over the times tested, night included: all, direct or diffuse)
+  and irradiation (kWh/m², the total over the period; needs a time span longer than one time).
+  Without a weather file the irradiance views are greyed out. Switching views needs no new run.
+  Under the irradiance views: the area, the mean over it (weighted by area) and the highest value.
+  Their scale (magma) runs from 0 to a round number above the highest total, shared by all,
+  direct and diffuse so they compare.
 - **Update automatically** recalculates soon after any change. Off, the results stay as they are
   while the settings change (quicker for long periods), and ticking it again calculates. A run
   can be stopped.
@@ -637,6 +659,16 @@ Each sun position draws the shown model's depth as seen from the sun into a 4096
 4 × 4 of them for a large area, so that a texel is at most 0.25 m, or half the grid spacing if
 less, until 4 × 4 maps cannot cover the area at that), and a compute
 pass tests every point against it, blending the four texels round it.
+
+Irradiance uses a cumulative sky, as Radiance's gendaymtx and Ladybug do: Tregenza's 145-patch
+sky dome, with the radiation from each patch summed over the period from the weather file. Each
+time's direct normal radiation goes to the patch the sun is in; the diffuse horizontal radiation is
+spread over the dome as an even (isotropic) sky, scaled so that a level surface with the whole sky
+in view gets all of it. A second run then draws the depth map from each patch (as for the sun) and
+adds to each point the patch's direct and diffuse radiation times how much of the patch it sees
+and the cosine of the angle to it. So a long period costs no more than a short one for this part.
+Not yet modelled: light reflected from the ground and other surfaces, and the sky's brighter
+regions (round the sun and the horizon, as the Perez sky has them).
 
 ## Wind (CFD-lite)
 

@@ -87,10 +87,70 @@ export function exposureSunDirs(times, loc) {
   return dirs;
 }
 
-// The meshes of a layer's objects: [{ pos, idx, xf }], one list for each object (a block
-// instance's geometry is all on its layer here). skip(i): leave out object i. Hatches are left out
-// while they are not shown (model.showHatches false).
-export function exposureLayerMeshes(model, layer, skip) {
+// The sky dome for irradiance: Tregenza's 145 patches, in bands of 12° of altitude from the
+// horizon (30, 30, 24, 24, 18, 12 and 6 patches round), and a cap at the zenith. Each:
+// { dir (model space, towards it), alt, az (degrees), omega (its solid angle, steradians) }.
+const TREGENZA = [30, 30, 24, 24, 18, 12, 6];
+export function skyPatches(north) {
+  const out = [], rad = Math.PI / 180;
+  TREGENZA.forEach((n, r) => {
+    const a0 = 12 * r, alt = a0 + 6, omega = (2 * Math.PI * (Math.sin((a0 + 12) * rad) - Math.sin(a0 * rad))) / n;
+    for (let k = 0; k < n; k++) out.push({ alt, az: (360 * k) / n, omega, dir: sunVector((360 * k) / n, alt, north) });
+  });
+  out.push({ alt: 90, az: 0, omega: 2 * Math.PI * (1 - Math.sin(84 * rad)), dir: [0, 0, 1] });
+  return out;
+}
+
+// The cumulative sky over a period: for each patch, the radiation from it summed over the times
+// (W/m², falling square-on on a surface facing it; divide by the count of times for the mean).
+// direct: each time's sun (direct normal radiation) goes to the patch it is in. diffuse: the
+// sky's (diffuse horizontal radiation) spread over the dome as an even (isotropic) sky, so that a
+// level surface with the whole sky in view gets all of it. weatherAt(doy, hour): the weather
+// file's { directNormal, diffuseHorizontal } then, or null. Also the summed diffuse horizontal.
+export function exposureSkyMatrix(times, weatherAt, loc, patches) {
+  const n = patches.length, direct = new Float64Array(n), diffuse = new Float64Array(n), rad = Math.PI / 180;
+  let dhi = 0;
+  for (const { doy, hour } of times) {
+    const w = weatherAt(doy, hour);
+    if (!w) continue;
+    dhi += Math.max(0, w.diffuseHorizontal || 0);
+    const dni = Math.max(0, w.directNormal || 0);
+    if (!dni) continue;
+    const p = solarPosition({ ...loc, doy, hour });
+    if (p.altitude <= 0) continue;
+    const s = sunVector(p.azimuth, p.altitude, loc.north);
+    let best = 0, near = -2;
+    for (let i = 0; i < n; i++) {
+      const d = patches[i].dir, c = d[0] * s[0] + d[1] * s[1] + d[2] * s[2];
+      if (c > near) { near = c; best = i; }
+    }
+    direct[best] += dni;
+  }
+  const level = patches.reduce((a, p) => a + p.omega * Math.sin(p.alt * rad), 0);
+  for (let i = 0; i < n; i++) diffuse[i] = (dhi * patches[i].omega) / level;
+  return { direct, diffuse, dhi };
+}
+
+// Area-weighted statistics of values at a surface's points: { area, mean, max }.
+export function exposureAreaStats({ pos, idx }, values) {
+  let area = 0, sum = 0, max = 0;
+  for (let t = 0; t < idx.length; t += 3) {
+    const i = idx[t], j = idx[t + 1], k = idx[t + 2], a = i * 3, b = j * 3, c = k * 3;
+    const ux = pos[b] - pos[a], uy = pos[b + 1] - pos[a + 1], uz = pos[b + 2] - pos[a + 2];
+    const vx = pos[c] - pos[a], vy = pos[c + 1] - pos[a + 1], vz = pos[c + 2] - pos[a + 2];
+    const s = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2;
+    area += s;
+    sum += (s * (values[i] + values[j] + values[k])) / 3;
+  }
+  for (let i = 0; i < values.length; i++) if (values[i] > max) max = values[i];
+  return { area, mean: area > 0 ? sum / area : 0, max };
+}
+
+// The meshes of the objects wanted: [{ pos, idx, xf }], one list for each object (a block
+// instance's geometry all goes with it). want(o, i): whether object i is wanted, such as for being on
+// a chosen layer; skip(i): leave out object i (hidden). Hatches are left out while they are not shown
+// (model.showHatches false).
+export function exposureMeshes(model, want, skip) {
   const out = [];
   const walk = (defId, xf, list, depth, active) => {
     const def = model.defs.get(defId);
@@ -104,7 +164,7 @@ export function exposureLayerMeshes(model, layer, skip) {
     active.delete(defId);
   };
   model.objects.forEach((o, i) => {
-    if (o.ai.layer !== layer || skip(i) || (o.hatch && model.showHatches === false)) return;
+    if (!want(o, i) || skip(i) || (o.hatch && model.showHatches === false)) return;
     const list = [];
     if (o.k === 'mesh') for (const p of o.parts) list.push({ pos: p.pos, idx: p.idx, xf: o.xf });
     else if (o.k === 'inst') walk(o.idef, o.xf, list, 0, new Set());
@@ -119,7 +179,7 @@ const POINTS_PER_SQUARE = 2.6;
 export const exposurePointEstimate = (area, spacing) => (POINTS_PER_SQUARE * area) / (spacing * spacing);
 export const exposureSpacingFor = (area, points) => Math.sqrt((POINTS_PER_SQUARE * area) / points);
 
-// The surface to test: objects (from exposureLayerMeshes) each turned to face up, or down with flip
+// The surface to test: objects (from exposureMeshes) each turned to face up, or down with flip
 // (one facing as much down as up, such as a closed object or a wall, keeps the file's sides, or the
 // others with flip), then joined and cut so that no edge is longer than spacing (or, given points instead, the
 // spacing that gives about that many points on the area tested). upOnly keeps
