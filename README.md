@@ -622,8 +622,8 @@ The progress and status show under every tab.
 - **Within** limits the surfaces to those within a distance (in plan) of a point, so part of a big
   area can be tested at a fine spacing. Its target button picks the point on the model, with a
   target cursor and a dashed ring at the Within distance following it, and the centre set now
-  and its ring in grey; until then it is where the first
-  object was picked.
+  and its ring in grey. Until a point is picked, the centre is where the first object was picked.
+  Picking one with Anywhere chosen sets Within to 25 m.
 - **Date span** and **Time span** (a single day and time to start with) are periods round the Date and Time widgets' date and time, shown beside each,
   both ends included. Every day in the dates is tested at the times, every **Interval** (5 to 60
   minutes), and the results follow the Date and Time widgets.
