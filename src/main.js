@@ -3741,7 +3741,7 @@ const expo = {
   // Working state: the surface tested (for surfaceKey), the run going on (runKey, token), the
   // settings of the results shown (doneKey), and of a run stopped or waiting for Update.
   surface: null, surfaceKey: '', runKey: '', doneKey: '', pendingKey: '', stoppedKey: '', token: 0, timer: 0,
-  progress: null, status: '', shown: false, stale: false,
+  progress: null, status: '', runInfo: '', shown: false, stale: false,
 };
 let toolsMenu = null, toolsList = null, exposureBound = false;
 
@@ -3824,7 +3824,8 @@ async function runExposure() {
   const sum = exposureSummary(surface, values), u2 = model.metresPerUnit ** 2;
   expo.summary = { area: sum.area * u2, exposed: sum.exposed * u2 };
   const n = surface.pos.length / 3, secs = (performance.now() - t0) / 1000;
-  done(`${times.length.toLocaleString()} ${times.length === 1 ? 'time' : 'times'}, the sun up at ${dirs.length.toLocaleString()} · ${n.toLocaleString()} points${typeof expo.spacing === 'string' ? ` at ${fmtSpacing(surface.spacing * model.metresPerUnit)}` : ''} · ${secs < 10 ? secs.toFixed(1) : Math.round(secs)} s`);
+  // The run's details (times, points, spacing, seconds): shown on the Analyse tab only.
+  done(expo.runInfo = `${times.length.toLocaleString()} ${times.length === 1 ? 'time' : 'times'}, the sun up at ${dirs.length.toLocaleString()} · ${n.toLocaleString()} points${typeof expo.spacing === 'string' ? ` at ${fmtSpacing(surface.spacing * model.metresPerUnit)}` : ''} · ${secs < 10 ? secs.toFixed(1) : Math.round(secs)} s`);
 }
 
 function stopExposure() {
@@ -4044,7 +4045,7 @@ function syncExposurePanel() {
     : expo.radius && !expo.centre ? `Pick the centre for Within on the model: the surfaces within ${fmtMetres(expo.radius)} of it are analysed.`
     : expo.stale && !going ? (expo.status === 'Stopped.' ? `Stopped. ${expo.auto ? 'Change a setting, or untick and tick Update automatically' : 'Tick Update automatically'} to calculate.`
       : `${expo.shown ? 'Settings changed since these results. ' : ''}Tick Update automatically to calculate.`) : expo.status;
-  $('exposureStatus').textContent = status;
+  $('exposureStatus').textContent = status === expo.runInfo && expo.tab !== 'analyse' ? '' : status;
   const m2 = (a) => `${Math.round(a).toLocaleString()} m²`, pc = (a) => `${Math.round((a / sum.area) * 100)}%`, sum = expo.summary;
   const stats = expo.shown && expo.on && sum && sum.area > 0;
   $('exposureStats').hidden = !stats;

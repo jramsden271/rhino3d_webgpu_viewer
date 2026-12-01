@@ -608,7 +608,8 @@ always in sun (magma), and are not kept: they last until the settings change or 
 
 The widget has three tabs: **Select** (the surfaces), **Analyse** (the period and the grid) and
 **Results** (the areas in sun and shade, and the legend). A dot on Results marks new results there.
-The progress and status show under every tab.
+The progress and messages show under every tab, and the last run's details (the times, points,
+spacing and seconds) under Analyse.
 
 - **Select** chooses the surfaces: any number of layers, ticked in the list of layers that hold
   surfaces, and any number of objects, listed with their layers. The pencil by each list picks
