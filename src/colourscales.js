@@ -58,6 +58,8 @@ export const ColourScales = {
     relativeHumidity: { name: 'Relative humidity', unit: '%' },
     temperature: { name: 'Temperature', unit: '°C' },
     sunExposure: { name: 'Time in sun', unit: '%' },
+    irradiance: { name: 'Irradiance', unit: 'W/m²' },
+    irradiation: { name: 'Irradiation', unit: 'kWh/m²' },
     windRatio: { name: 'Speed ratio', unit: '× open ground' },
   },
 
@@ -92,6 +94,18 @@ export const ColourScales = {
   preferred(metric) {
     const all = this.forMetric(metric);
     return all.find((s) => s.id === this.choices[metric]) || all[0];
+  },
+
+  // Magma from 0 to top, for irradiance and irradiation: what is usual depends so much on the period
+  // (an hour or a year) that these scales run to a round number at or above the highest value.
+  magmaTo(top, metric) {
+    return { id: `magma-${metric}`, metric, name: 'Magma', stops: MAGMA.map((c, i) => [(i * top) / 16, c]), ticks: [0, top / 4, top / 2, (3 * top) / 4, top] };
+  },
+  // The round number at or above v (1, 2, 2.5 or 5 times a power of ten).
+  roundUp(v) {
+    if (!(v > 0)) return 1;
+    const p = 10 ** Math.floor(Math.log10(v));
+    return [1, 2, 2.5, 5, 10].map((m) => m * p).find((x) => x >= v * (1 - 1e-9));
   },
 
   // A blue to red scale for data of no known metric, across all but its extremes.
