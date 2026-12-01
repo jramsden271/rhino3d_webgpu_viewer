@@ -39,7 +39,8 @@ const canvas = $('gfx');
 //   and weather choices, its weather and results files, and the changes made to its model and how it is
 //   viewed (readStored). Lamps added in the viewer are not kept.
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('3dm-viewer') || '{}'); } catch (e) { return {}; } })();
-const savePrefs = () => { try { localStorage.setItem('3dm-viewer', JSON.stringify({ mode: state.mode, showEdges: state.showEdges, showCurves: state.showCurves, ao: state.ao, specials: state.specials, animations: state.animations, pictures: state.pictures, hatches: state.hatches, walk: walker.settings, drive: driver.settings, comfortWind: state.comfort.wind, comfortClouds: state.comfort.clouds, comfortPosture: state.comfort.posture, skyViewMode: state.skyView.mode, skyViewSunPath: state.skyView.sunPath, colourScales: ColourScales.choices, cloudSpeed: clouds.speed, sideWidth: state.sideWidth, dateMode: state.dateMode, timeMode: state.timeMode, personColour: state.person.colour, theme: state.theme })); } catch (e) { /* storage unavailable */ } };
+let clearingData = false; // Clear saved data has started: nothing more is saved before the page reloads
+const savePrefs = () => { if (clearingData) return; try { localStorage.setItem('3dm-viewer', JSON.stringify({ mode: state.mode, showEdges: state.showEdges, showCurves: state.showCurves, ao: state.ao, specials: state.specials, animations: state.animations, pictures: state.pictures, hatches: state.hatches, walk: walker.settings, drive: driver.settings, comfortWind: state.comfort.wind, comfortClouds: state.comfort.clouds, comfortPosture: state.comfort.posture, skyViewMode: state.skyView.mode, skyViewSunPath: state.skyView.sunPath, colourScales: ColourScales.choices, cloudSpeed: clouds.speed, sideWidth: state.sideWidth, dateMode: state.dateMode, timeMode: state.timeMode, personColour: state.person.colour, theme: state.theme })); } catch (e) { /* storage unavailable */ } };
 
 const state = {
   devMode: false, // the secret developer mode: five quick clicks on the home screen's logo; never saved, so a refresh ends it
@@ -1356,7 +1357,7 @@ function flushStore() {
   clearTimeout(storeTimer);
   const p = storePending;
   storePending = null;
-  return p ? Recent.saveState(p.projectId, p.stored) : Promise.resolve();
+  return p && !clearingData ? Recent.saveState(p.projectId, p.stored) : Promise.resolve();
 }
 addEventListener('pagehide', flushStore);
 
@@ -1664,7 +1665,7 @@ function moveSavedView(saved) {
 }
 
 function saveViewState() {
-  if (!model?.viewReady) return; // not until what was saved has been restored
+  if (!model?.viewReady || clearingData) return; // not until what was saved has been restored
   const layers = {};
   model.layers.forEach((l, i) => { if (layerOn[i] !== l.visible) layers[l.id] = layerOn[i]; });
   const now = walkFrom || camera.snapshot(); // walking saves the camera it will go back to
@@ -6632,14 +6633,42 @@ function openSettings() {
   const body = document.createElement('div');
   body.innerHTML = `<p class="fine">Settings that apply to every project, kept on this computer.</p>
     <label class="field-row">Theme <select data-el="theme"><option value="system">System</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
-    <label class="fine"><input type="checkbox" data-el="dev"> Developer mode</label>`;
+    <label class="fine"><input type="checkbox" data-el="dev"> Developer mode</label>
+    <div class="field-row">Saved data <button class="btn small" data-el="clear">Clear saved data…</button></div>
+    <p class="fine">Recent projects, and what is kept with them, are saved in this browser. If projects stop opening ("The browser did not answer…"), clearing it usually puts it right.</p>`;
   const theme = body.querySelector('[data-el="theme"]');
   theme.value = state.theme;
   theme.addEventListener('change', () => setTheme(theme.value));
   const dev = body.querySelector('[data-el="dev"]');
   dev.checked = !!state.devMode;
   dev.addEventListener('change', () => setDevMode(dev.checked));
-  Dialog.open({ title: 'Settings', body, buttons: [{ label: 'Close', value: true, primary: true }], width: 380 });
+  const d = new Dialog({ title: 'Settings', body, buttons: [{ label: 'Close', value: true, primary: true }], width: 380 });
+  body.querySelector('[data-el="clear"]').addEventListener('click', () => { d.close(null); clearSavedData(); });
+}
+
+// Settings, Clear saved data: deletes what this browser keeps for the viewer, as clearing the site's
+// data in the browser does (bar the browser's own permissions), and reloads the page. For when that
+// storage is in a bad state and projects stop opening. Preferences go too only if asked.
+async function clearSavedData() {
+  const body = document.createElement('div');
+  body.innerHTML = `<p>This empties this browser's list of recent projects and everything kept with them here: the links to their files, thumbnails, attached weather and results files, and their saved views and changes. Your files are not touched, and projects saved as zips can be opened again from them. The page then reloads.</p>
+    <label class="fine"><input type="checkbox" data-el="prefs"> Also reset preferences (theme, render options, widget layout, dates and times) and what is kept for models opened without a project</label>`;
+  const ok = await Dialog.open({ title: 'Clear saved data', body, width: 420, buttons: [{ label: 'Cancel', value: false }, { label: 'Clear and reload', value: true, primary: true, danger: true }] });
+  if (!ok) return;
+  const prefsToo = body.querySelector('[data-el="prefs"]').checked;
+  clearingData = true;
+  storePending = null;
+  showBusy('Clearing saved data', 0.5);
+  try {
+    await Recent.clearAll();
+  } catch (e) {
+    clearingData = false;
+    hideBusy();
+    notice(`The saved data could not be cleared: ${e.message || e} Clearing the site's data in the browser does the same: the icon left of the address bar, then Cookies and site data.`, true);
+    return;
+  }
+  if (prefsToo) try { localStorage.clear(); } catch (e) { /* storage unavailable */ }
+  location.reload();
 }
 
 // About and privacy: what the viewer is, whose work it builds on, and what happens to the user's data.
@@ -6659,7 +6688,7 @@ function showAbout() {
       <li><b>Your files stay on your computer.</b> Rhino, weather (EPW) and results files are opened and processed here, in the browser. They are not uploaded anywhere.</li>
       <li><b>Nothing is sent to a server.</b> The app has no analytics, tracking, cookies or accounts, and makes no requests of its own once the page has loaded. The page itself is downloaded from where it is hosted like any web page; saved to your computer, it works offline.</li>
       <li>The one exception is a link with <code>?model=</code> and a web address in it: the viewer then downloads that model from that address, as asked.</li>
-      <li><b>Kept in this browser.</b> Preferences (theme, render options, comfort settings and the like), widget layout and saved dates and times are kept in this browser's local storage. Projects (their names, links to their files, thumbnails, weather and results files and saved views) are kept in its IndexedDB. Neither leaves this computer; clearing the site's data in the browser removes them.</li>
+      <li><b>Kept in this browser.</b> Preferences (theme, render options, comfort settings and the like), widget layout and saved dates and times are kept in this browser's local storage. Projects (their names, links to their files, thumbnails, weather and results files and saved views) are kept in its IndexedDB. Neither leaves this computer; <b>Clear saved data</b> in Settings removes them, as does clearing the site's data in the browser.</li>
     </ul>` });
 }
 
@@ -6728,7 +6757,7 @@ async function showProject(projectId, given = null) {
     if (!files.length && project.files.length) notice(`Nothing in ${project.name} is in the view. Tick a file in Attach files to show it.`, true);
   } catch (e) {
     hideBusy();
-    notice(`Could not open ${project.name}: ${e.message}${e.name === 'TimeoutError' ? ` ${STUCK_BROWSER}` : ''}`, true);
+    notice(`Could not open ${project.name}: ${e.message}${e.name === 'TimeoutError' ? ` ${STUCK_BROWSER}` : ''}`, true, 0, e.name === 'TimeoutError' ? CLEAR_ACTION : null);
   }
   renderRecent();
   attachDialog?.refresh();
@@ -6907,7 +6936,8 @@ function hideBusy() { $('busy').hidden = true; }
 const NOTICE_MS = 10000;
 // error: true for an error, 'info' for news that needs no action.
 // What to do when the browser stops answering for this site (see answerWithin in recent.js).
-const STUCK_BROWSER = "If this keeps happening, the browser's saved data for this site may be in a bad state: clearing it (the icon left of the address bar, then Cookies and site data) usually puts it right. That empties this browser's list of recent projects; your files are not touched. Projects saved as zips can be opened again from them.";
+const STUCK_BROWSER = "If this keeps happening, what this browser keeps for the viewer may be in a bad state: Clear saved data (in Settings, or the button here) usually puts it right. That empties this browser's list of recent projects; your files are not touched. Projects saved as zips can be opened again from them.";
+const CLEAR_ACTION = { label: 'Clear saved data…', run: () => clearSavedData() };
 
 // The browser's storage failing (recent.js): said once, as every list and save after it fails too.
 let storageTroubleSaid = false;
@@ -6915,7 +6945,7 @@ Recent.onTrouble = (e) => {
   console.error(e);
   if (storageTroubleSaid) return;
   storageTroubleSaid = true;
-  notice(`Recent projects and their settings can't be read or saved: ${e.message || e} ${STUCK_BROWSER}`, true);
+  notice(`Recent projects and their settings can't be read or saved: ${e.message || e} ${STUCK_BROWSER}`, true, 0, CLEAR_ACTION);
 };
 
 function notice(text, error = false, timeout = 0, action = null) {
