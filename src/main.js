@@ -2916,7 +2916,8 @@ function placeDropWidget(id) {
   if (p.hidden) return;
   const r = document.querySelector(DROP_BUTTON[id]).getBoundingClientRect(), w = p.offsetWidth;
   p.style.top = `${Math.round(r.bottom + 10)}px`;
-  p.style.left = `${Math.round(Math.max(12, Math.min(innerWidth - w - 12, r.left)))}px`;
+  // Centred under its button, kept on screen.
+  p.style.left = `${Math.round(Math.max(12, Math.min(innerWidth - w - 12, r.left + r.width / 2 - w / 2)))}px`;
 }
 function setDropWidget(id, open) {
   if (open) for (const other of Object.keys(DROP_BUTTON)) if (other !== id && state[other]) setDropWidget(other, false);
