@@ -440,7 +440,7 @@ function loop() {
     renderer.draw(lastFrame);
     if (thumb.take) { thumb.take = false; captureThumb(); } // the frame can only be read before this task ends
     if (state.devMode) diagFrame(t);
-    positionInspector(); positionPersonCard(); measureTool?.position(); syncCompass();
+    positionInspector(); positionPersonCard(); measureTool?.position(); positionWithinRing(); syncCompass();
     if (comfortShown()) checkSunlight();
     if (comfortShown() || state.skyView.panel) checkSkyView();
     if (comfortShown()) checkSurroundings();
@@ -3736,7 +3736,8 @@ const expo = {
   // The surfaces: the objects on the layers chosen, and the objects chosen one by one (sorted ids).
   // picking: '', or what the model's pickers pick: 'layers', 'objects' or 'centre'. tab: the page shown.
   layers: [], objects: [], tab: 'select', fresh: false,
-  upOnly: false, summary: null, dateSpan: 'day', timeSpan: 'hours3', step: 10, spacing: 1, auto: true, picking: '',
+  // To start with: results on, one time (the Time widget's), and Coarse spacing.
+  panel: false, on: true, flip: false, upOnly: false, summary: null, dateSpan: 'day', timeSpan: 'now', step: 10, spacing: 'coarse', auto: true, picking: '',
   // Working state: the surface tested (for surfaceKey), the run going on (runKey, token), the
   // settings of the results shown (doneKey), and of a run stopped or waiting for Update.
   surface: null, surfaceKey: '', runKey: '', doneKey: '', pendingKey: '', stoppedKey: '', token: 0, timer: 0,
@@ -3884,7 +3885,9 @@ const toggled = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [
 function setExposurePicking(mode) {
   if (mode) measureTool?.cancel();
   expo.picking = model && mode ? mode : '';
-  canvas.classList.toggle('picking', !!expo.picking);
+  // Picking objects or layers, the pencil; the centre for Within, a target.
+  canvas.classList.toggle('picking', !!expo.picking && expo.picking !== 'centre');
+  canvas.classList.toggle('targeting', expo.picking === 'centre');
   for (const b of document.querySelectorAll('#exposurePanel [data-pick]')) b.setAttribute('aria-pressed', String(b.dataset.pick === expo.picking));
   if (expo.picking && hoverAt) showWalkMarker(hoverAt);
   if (!pickingSpot() && state.walkMarker) { placing.next = null; state.walkMarker = null; redraw(); }
@@ -3916,6 +3919,23 @@ function flashExposureRow(key) {
   row.classList.remove('flash');
   void row.offsetWidth;
   row.classList.add('flash');
+}
+
+// While picking the centre for Within, a ring round the point under the cursor, level, at the
+// Within distance: the area that would be analysed. Each frame.
+function positionWithinRing() {
+  const svg = $('withinOverlay'), p = expo.picking === 'centre' && expo.radius > 0 ? state.walkMarker?.p : null;
+  svg.toggleAttribute('hidden', !p); // an SVG element has no hidden property
+  if (!p) return;
+  const r = expo.radius / model.metresPerUnit, N = 96;
+  let d = '', pen = false;
+  for (let i = 0; i <= N; i++) {
+    const a = (i / N) * 2 * Math.PI, s = toScreen([p[0] + r * Math.cos(a), p[1] + r * Math.sin(a), p[2]]);
+    if (!s) { pen = false; continue; } // behind the camera
+    d += `${pen ? 'L' : 'M'}${s[0].toFixed(1)} ${s[1].toFixed(1)}`;
+    pen = true;
+  }
+  for (const el of svg.querySelectorAll('path')) el.setAttribute('d', d);
 }
 
 // The objects selected in the model that hold surfaces.
@@ -4154,7 +4174,10 @@ function bindExposurePanel() {
   $('exposureStep').addEventListener('change', (e) => setExposure({ step: +e.target.value }));
   $('exposureSpacing').addEventListener('change', (e) => setExposure({ spacing: EXPOSURE_AUTO_SPACINGS.some((a) => a.id === e.target.value) ? e.target.value : +e.target.value }));
   $('exposureRadius').innerHTML = EXPOSURE_RADII.map((m) => `<option value="${m}">${m ? fmtMetres(m) : 'Anywhere'}</option>`).join('');
-  $('exposureRadius').addEventListener('change', (e) => setExposure({ radius: +e.target.value }));
+  $('exposureRadius').addEventListener('change', (e) => {
+    setExposure({ radius: +e.target.value });
+    if (expo.picking === 'centre' && hoverAt) showWalkMarker(hoverAt);
+  });
   // Ticking it again also restarts a stopped run.
   $('exposureAuto').addEventListener('change', (e) => setExposure({ auto: e.target.checked, ...(e.target.checked ? { stoppedKey: '' } : {}) }));
   $('exposureStop').addEventListener('click', stopExposure);
@@ -4909,8 +4932,9 @@ function showWalkMarker(at) {
     if (pickingSpot()) {
       // At least about 12 pixels across, so it shows from far off too. The car's is its length across.
       const px = h && (2 * V3.len(V3.sub(h.p, camera.eye)) * Math.tan(camera.fov / 2)) / canvas.clientHeight;
-      // Measuring: just the 12 pixels, to show the point picked.
-      const r = measureTool.state.picking ? 0 : (driver.placing ? DRIVE_MARKER : WALK_MARKER) / (METRES_PER_UNIT[model.units] || 1);
+      // Measuring, or picking the centre for Within (whose ring is drawn over the view): just the
+      // 12 pixels, to show the point picked.
+      const r = measureTool.state.picking || expo.picking === 'centre' ? 0 : (driver.placing ? DRIVE_MARKER : WALK_MARKER) / (METRES_PER_UNIT[model.units] || 1);
       state.walkMarker = h ? { p: h.p, r: Math.max(r, 6 * px) } : null;
       redraw();
     }
