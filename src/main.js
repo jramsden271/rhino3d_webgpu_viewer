@@ -3736,8 +3736,8 @@ const expo = {
   // The surfaces: the objects on the layers chosen, and the objects chosen one by one (sorted ids).
   // picking: '', or what the model's pickers pick: 'layers', 'objects' or 'centre'. tab: the page shown.
   layers: [], objects: [], tab: 'select', fresh: false,
-  // To start with: results on, one time (the Time widget's), and Coarse spacing.
-  panel: false, on: true, flip: false, upOnly: false, summary: null, dateSpan: 'day', timeSpan: 'now', step: 10, spacing: 'coarse', auto: true, picking: '',
+  // To start with: results on, one time (the Time widget's), and Medium spacing.
+  panel: false, on: true, flip: false, upOnly: false, summary: null, dateSpan: 'day', timeSpan: 'now', step: 10, spacing: 'medium', auto: true, picking: '',
   // Working state: the surface tested (for surfaceKey), the run going on (runKey, token), the
   // settings of the results shown (doneKey), and of a run stopped or waiting for Update.
   surface: null, surfaceKey: '', runKey: '', doneKey: '', pendingKey: '', stoppedKey: '', token: 0, timer: 0,
