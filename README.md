@@ -482,13 +482,13 @@ The toolbar's **Date** and **Time** buttons show the date and the time (for exam
 **09:00**). Click them (or press `S` for the date) for the **Date** and **Time widgets**: the date
 and local time that the sun, the sky, the weather and the Thermal comfort widget all follow. Each
 widget's title shows its value, and the Time widget's its offset from UTC and a clock whose hands
-show the time. A button in each title bar switches between a slider and a picker: for the date, a
+show the time. A button in each (right of the slider, or at the top right over the picker) switches between a slider and a picker: for the date, a
 calendar a month at a time; for the time, a clock face, as on a phone. Pick the hour (00 to 11
 round the outside, 12 to 23 inside) and it moves on to the minutes, to the minute (labelled every
 5). Click or drag round the face, or use the arrow keys. A click sets the date or time at once.
-Right-click the date (its title or slider) to jump to a solstice or equinox, or the time for solar
-noon. The **+** in either menu adds the date or time showing to it, kept in this browser for every
-model and project, and the **×** beside an added one removes it. ▶ in the Time widget's title bar
+Right-click the date (its toolbar button or slider) to jump to a solstice or equinox, or the time
+(likewise) for solar noon. The **+** in either menu adds the date or time showing to it, kept in this browser for every
+model and project, and the **×** beside an added one removes it. ▶ in the Time widget
 runs the time from sunrise to sunset. The date has no year: sun positions change too
 little from year to year to matter here (2017 is used). When the file has Rhino Sun settings, they
 set the starting date and time. The time is the location's clock time, shown with its offset from

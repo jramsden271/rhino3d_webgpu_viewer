@@ -155,7 +155,7 @@ kbd { padding: 0 5px; border: 1px solid var(--border); border-bottom-width: 2px;
 .panel-actions input[type="range"].in-head { width: 96px; accent-color: var(--accent); margin: 0; }
 .layers-panel.min:not(#layersPanel, #blocksPanel) { flex: none; min-height: 0; }
 /* Minimised to the title bar alone. */
-:is(#datePanel, #lightsPanel, #walkPanel).min .panel-head,
+:is(#lightsPanel, #walkPanel).min .panel-head,
 #streamlinesPanel.min:has(#streamlineLegend:empty) .panel-head { border-bottom: 0; }
 #streamlinesPanel.min #streamlineLegend:empty { display: none; }
 #weatherPanel.min #weatherRead > :not(.min-row) { display: none; }
@@ -262,9 +262,16 @@ button.swatch:hover, button.swatch:focus-visible { transform: scale(1.25); box-s
 /* The Date and Time widgets: a slider, or a picker (a calendar, a clock face). */
 .pick-body { display: flex; flex-direction: column; gap: 10px; }
 .pick-body[hidden], #dateSliderField[hidden], #timeSliderField[hidden] { display: none; }
-#timeZone { margin-left: 0; }
-/* Minimised, there is no slider or picker to switch between. */
-.panel.min :is(#dateMode, #timeMode) { display: none; }
+/* No title bar: the slider with the widget's buttons to its right, or the buttons alone at the top
+   right, over the picker. */
+.drop-row { display: flex; align-items: center; gap: 8px; }
+.drop-row > .field { flex: 1; min-width: 0; }
+.drop-row:has(> .field[hidden]) { margin: -4px -6px -10px 0; }
+.drop-tools { flex: none; margin-left: auto; display: flex; align-items: center; gap: 2px; }
+.drop-tools .x { width: 26px; height: 26px; padding: 0; display: inline-flex; align-items: center; justify-content: center; }
+.drop-tools .x svg { width: 12px; height: 12px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.drop-tools .zone { margin-right: 4px; font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.drop-tools .zone:empty { display: none; }
 .pick-month { display: flex; align-items: center; justify-content: space-between; font-weight: 600; font-size: 13px; }
 .pick-nav { width: 28px; height: 28px; display: inline-flex; align-items: center; justify-content: center; padding: 0; border: 0; border-radius: 6px; background: none; color: var(--text); cursor: pointer; }
 .pick-nav:hover { background: var(--hover); }
