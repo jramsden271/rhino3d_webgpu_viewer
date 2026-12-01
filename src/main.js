@@ -15,7 +15,7 @@ import { SOLARCAL_POSTURES, UTCI_CATEGORIES, UTCI_WIND_MIN, openGroundView, skyL
 import { ColourScales } from './colourscales.js';
 import { RESULT_PARSERS, cfdMapFind, cfdMapValueAt, cfdMapValues, cfdMapVertices, parseResultsFile, resultParsersFor, streamlineVertices } from './results.js';
 import { Meshes } from './mesh.js';
-import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureMeshes, exposurePointEstimate, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
+import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureMeshes, exposurePointEstimate, exposureAreaStats, exposureSkyMatrix, skyPatches, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
 import { Camera, movementRules } from './camera.js';
 import { ChoiceList, ToolbarMenu } from './toolmenu.js';
 import { RowSelection } from './listselect.js';
@@ -3736,6 +3736,9 @@ const expo = {
   // The surfaces: the objects on the layers chosen, and the objects chosen one by one (sorted ids).
   // picking: '', or what the model's pickers pick: 'layers', 'objects' or 'centre'. tab: the page shown.
   layers: [], objects: [], tab: 'select', fresh: false,
+  // view: what Results shows (EXPOSURE_VIEWS). res: the last run's values at the points; shownView:
+  // what the map shows now ({ id, values, scale, title, unit }).
+  view: 'time', res: null, shownView: null,
   // To start with: results on, one time (the Time widget's), and Medium spacing.
   panel: false, on: true, flip: false, upOnly: false, summary: null, dateSpan: 'day', timeSpan: 'now', step: 10, spacing: 'medium', auto: true, picking: '',
   // Working state: the surface tested (for surfaceKey), the run going on (runKey, token), the
@@ -3769,8 +3772,29 @@ function exposureKeys() {
   // The surface is the chosen objects. The shadows on it come from every visible object that is
   // not too transparent, so they also depend on the materials.
   const surface = [`${expo.layers.join(',')}/${expo.objects.join(',')}`, expo.flip, expo.upOnly, expo.spacing, expo.radius ? `${expo.radius}@${expo.centre}` : 0, modelKey('objects')].join('|');
-  return { surface, run: [surface, days[0], days.length, hours, expo.step, modelKey('visibility', 'appearance', 'site')].join('|') };
+  const run = [surface, days[0], days.length, hours, expo.step, modelKey('visibility', 'appearance', 'site')].join('|');
+  // Irradiance also depends on the weather file. Back to time in sun, a run that also worked out
+  // irradiance is still up to date.
+  const irr = exposureWantsIrradiance();
+  return { surface, irr, run: irr ? `${run}|w:${site.epw.id}` : expo.doneKey.startsWith(`${run}|w:`) ? expo.doneKey : run };
 }
+
+// What Results can show. irr: needs a weather file; span: needs more than one time a day.
+const EXPOSURE_VIEWS = [
+  { id: 'time', label: 'Time in sun (%)' },
+  { id: 'total', label: 'Irradiance (W/m²)', irr: true },
+  { id: 'direct', label: 'Direct irradiance (W/m²)', irr: true },
+  { id: 'diffuse', label: 'Diffuse irradiance (W/m²)', irr: true },
+  { id: 'irradiation', label: 'Irradiation (kWh/m²)', irr: true, span: true },
+];
+// The view shown: the one chosen, unless it needs what is missing (then the nearest that works).
+function exposureView() {
+  const v = EXPOSURE_VIEWS.find((x) => x.id === expo.view) || EXPOSURE_VIEWS[0];
+  if (v.irr && !site.epw) return 'time';
+  if (v.span && expo.timeSpan === 'now') return 'total';
+  return v.id;
+}
+const exposureWantsIrradiance = () => exposureView() !== 'time';
 
 // Each frame, and on a change in the panel (see checkAnalysis).
 function checkExposure() {
@@ -3805,6 +3829,7 @@ async function runExposure() {
     renderer.setExposureMap(null);
     expo.shown = false;
     expo.summary = null;
+    expo.res = expo.shownView = null;
     done(surface.error === 'tooMany' ? 'Too many points to test at this spacing: try a wider one.'
       : surface.error === 'noneUp' ? 'None of the surfaces chosen face within 45° of straight up.'
       : surface.error === 'outside' ? `None of the surfaces chosen and shown are within ${fmtMetres(expo.radius)} of the picked point.`
@@ -3813,19 +3838,72 @@ async function runExposure() {
   }
   Object.assign(expo, { status: 'Calculating…', progress: 0 });
   syncExposurePanel();
-  const lit = await renderer.exposureRun({ dirs, texel: Math.min(surface.spacing / 2, EXPOSURE_TEXEL * u), stop: () => token !== expo.token,
-    progress: (f) => { expo.progress = f; syncExposureProgress(); } });
+  // Irradiance: a second run, from each patch of the sky dome, weighted by the radiation from it
+  // over the period (the cumulative sky).
+  const loc = { lat: S.lat, lon: S.lon, utcOffset: S.utcOffset, year: EPW_YEAR, north: S.north };
+  const patches = k.irr ? skyPatches(S.north) : [], share = dirs.length / (dirs.length + patches.length);
+  const texel = Math.min(surface.spacing / 2, EXPOSURE_TEXEL * u), stop = () => token !== expo.token;
+  const lit = await renderer.exposureRun({ dirs, texel, stop, progress: (f) => { expo.progress = f * share; syncExposureProgress(); } });
   if (!lit) return;
   const values = new Float32Array(lit.length), all = EXPOSURE_FULL * dirs.length;
   for (let i = 0; i < lit.length; i++) values[i] = (lit[i] * 100) / all;
-  renderer.setExposureMap(surface, values, ColourScales.ramp(ColourScales.preferred('sunExposure')));
+  let direct = null, diffuse = null;
+  if (k.irr) {
+    const epw = site.epw, sky = exposureSkyMatrix(times, (doy, hour) => epw.atDayOfYear(doy, hour), loc, patches);
+    const keep = patches.map((_, i) => i).filter((i) => sky.direct[i] > 0 || sky.diffuse[i] > 0);
+    const got = keep.length ? await renderer.exposureRun({ dirs: keep.map((i) => patches[i].dir), weights: keep.map((i) => [sky.direct[i], sky.diffuse[i]]), texel, stop,
+      progress: (f) => { expo.progress = share + f * (1 - share); syncExposureProgress(); } }) : { acc: new Float32Array(lit.length * 2) };
+    if (!got) return;
+    // Means over the times tested, in W/m².
+    direct = new Float32Array(lit.length);
+    diffuse = new Float32Array(lit.length);
+    for (let i = 0; i < lit.length; i++) { direct[i] = got.acc[2 * i] / times.length; diffuse[i] = got.acc[2 * i + 1] / times.length; }
+  }
+  const { days, hours } = exposurePeriod();
+  expo.res = { pct: values, direct, diffuse, periodHours: days.length * (Math.max(...hours) - Math.min(...hours)) };
+  showExposureView();
   expo.shown = true;
   expo.fresh = expo.tab !== 'results';
-  const sum = exposureSummary(surface, values), u2 = model.metresPerUnit ** 2;
-  expo.summary = { area: sum.area * u2, exposed: sum.exposed * u2 };
   const n = surface.pos.length / 3, secs = (performance.now() - t0) / 1000;
   // The run's details (times, points, spacing, seconds): shown on the Analyse tab only.
-  done(expo.runInfo = `${times.length.toLocaleString()} ${times.length === 1 ? 'time' : 'times'}, the sun up at ${dirs.length.toLocaleString()} · ${n.toLocaleString()} points${typeof expo.spacing === 'string' ? ` at ${fmtSpacing(surface.spacing * model.metresPerUnit)}` : ''} · ${secs < 10 ? secs.toFixed(1) : Math.round(secs)} s`);
+  done(expo.runInfo = `${times.length.toLocaleString()} ${times.length === 1 ? 'time' : 'times'}, the sun up at ${dirs.length.toLocaleString()}${k.irr ? ` · sky dome of ${patches.length}` : ''} · ${n.toLocaleString()} points${typeof expo.spacing === 'string' ? ` at ${fmtSpacing(surface.spacing * model.metresPerUnit)}` : ''} · ${secs < 10 ? secs.toFixed(1) : Math.round(secs)} s`);
+}
+
+// Draw the view chosen from the last run's values, and its summary. Irradiance views share one scale
+// (up to a round number above the highest total), so that direct and diffuse compare with it.
+function showExposureView() {
+  const r = expo.res;
+  if (!r) return;
+  const id = exposureShownId(r), u2 = model.metresPerUnit ** 2;
+  if (id === 'time') {
+    const scale = ColourScales.preferred('sunExposure'), sum = exposureSummary(expo.surface, r.pct);
+    expo.shownView = { id, values: r.pct, scale, title: 'Time in sun', unit: '%' };
+    expo.summary = { area: sum.area * u2, exposed: sum.exposed * u2 };
+  } else {
+    const k = id === 'irradiation' ? r.periodHours / 1000 : 1, n = r.pct.length, values = new Float32Array(n);
+    let top = 0;
+    for (let i = 0; i < n; i++) {
+      const total = (r.direct[i] + r.diffuse[i]) * k;
+      if (total > top) top = total;
+      values[i] = (id === 'direct' ? r.direct[i] : id === 'diffuse' ? r.diffuse[i] : r.direct[i] + r.diffuse[i]) * k;
+    }
+    const metric = id === 'irradiation' ? 'irradiation' : 'irradiance', scale = ColourScales.magmaTo(ColourScales.roundUp(top), metric);
+    const st = exposureAreaStats(expo.surface, values);
+    expo.shownView = { id, values, scale, title: EXPOSURE_VIEWS.find((v) => v.id === id).label.replace(/ \(.*\)$/, ''), unit: ColourScales.metrics[metric].unit };
+    expo.summary = { area: st.area * u2, mean: st.mean, max: st.max };
+  }
+  renderer.setExposureMap(expo.surface, expo.shownView.values, ColourScales.ramp(expo.shownView.scale));
+  redraw();
+}
+
+// The view the map can show from results r: time in sun until a run with irradiance comes in.
+const exposureShownId = (r) => { const id = exposureView(); return id !== 'time' && !r.direct ? 'time' : id; };
+
+function setExposureView(view) {
+  expo.view = view;
+  showExposureView();
+  syncExposurePanel();
+  checkExposure();
 }
 
 function stopExposure() {
@@ -3840,7 +3918,7 @@ function stopExposure() {
 function resetExposure() {
   clearTimeout(expo.timer);
   expo.token++;
-  Object.assign(expo, { layers: [], objects: [], fresh: false, centre: null, summary: null, surface: null, surfaceKey: '', runKey: '', doneKey: '', pendingKey: '', stoppedKey: '', progress: null, status: '', shown: false, stale: false });
+  Object.assign(expo, { layers: [], objects: [], fresh: false, res: null, shownView: null, centre: null, summary: null, surface: null, surfaceKey: '', runKey: '', doneKey: '', pendingKey: '', stoppedKey: '', progress: null, status: '', shown: false, stale: false });
   setExposurePicking(false);
   renderer.setExposurePoints(null);
   renderer.setExposureMap(null);
@@ -3871,7 +3949,7 @@ function setExposureChoice({ layers = expo.layers, objects = expo.objects }) {
   } else {
     renderer.setExposureMap(null);
     renderer.setExposurePoints(null);
-    Object.assign(expo, { shown: false, summary: null, fresh: false });
+    Object.assign(expo, { shown: false, summary: null, fresh: false, res: null, shownView: null });
   }
   expo.status = '';
   syncExposurePanel();
@@ -4046,16 +4124,32 @@ function syncExposurePanel() {
     : expo.stale && !going ? (expo.status === 'Stopped.' ? `Stopped. ${expo.auto ? 'Change a setting, or untick and tick Update automatically' : 'Tick Update automatically'} to calculate.`
       : `${expo.shown ? 'Settings changed since these results. ' : ''}Tick Update automatically to calculate.`) : expo.status;
   $('exposureStatus').textContent = status === expo.runInfo && expo.tab !== 'analyse' ? '' : status;
+  // The weather file or the time span changed what can be shown.
+  if (expo.res && expo.shownView && expo.shownView.id !== exposureShownId(expo.res)) showExposureView();
+  const viewSel = $('exposureView'), vhtml = EXPOSURE_VIEWS.map((v) => {
+    const off = (v.irr && !site.epw) || (v.span && expo.timeSpan === 'now');
+    return `<option value="${v.id}"${off ? ' disabled' : ''}>${escapeHtml(v.label)}</option>`;
+  }).join('');
+  if (viewSel.dataset.html !== vhtml) { viewSel.innerHTML = vhtml; viewSel.dataset.html = vhtml; }
+  viewSel.value = expo.view;
+  const chosen = EXPOSURE_VIEWS.find((v) => v.id === expo.view), note = $('exposureViewNote');
+  note.textContent = chosen?.irr && !site.epw ? 'Irradiance needs a weather file (Tools → Weather): showing the time in sun.'
+    : chosen?.span && expo.timeSpan === 'now' ? 'Irradiation needs a time span (on Analyse) longer than one time: showing the irradiance.' : '';
+  note.hidden = !note.textContent;
   const m2 = (a) => `${Math.round(a).toLocaleString()} m²`, pc = (a) => `${Math.round((a / sum.area) * 100)}%`, sum = expo.summary;
-  const stats = expo.shown && expo.on && sum && sum.area > 0;
+  const stats = expo.shown && expo.on && sum && sum.area > 0, sv = expo.shownView;
   $('exposureStats').hidden = !stats;
   $('exposureNone').hidden = expo.shown && expo.on;
   $('exposureNone').textContent = !expo.on ? 'Results are hidden: turn them on with the switch.' : exposureChosen() ? 'No results yet.' : 'No results yet: choose the surfaces on Select.';
-  if (stats) setHtml($('exposureStats'), `<dl class="wx exposure-stats"><dt>Area analysed</dt><dd><b>${m2(sum.area)}</b></dd>
+  const amount = (v) => `${v < 10 ? v.toFixed(2) : v < 100 ? v.toFixed(1) : Math.round(v).toLocaleString()} ${sv.unit}`;
+  if (stats && sv?.id === 'time') setHtml($('exposureStats'), `<dl class="wx exposure-stats"><dt>Area analysed</dt><dd><b>${m2(sum.area)}</b></dd>
     <dt>In sun, on average</dt><dd><b>${m2(sum.exposed)}</b> (${pc(sum.exposed)})</dd>
     <dt>Shaded, on average</dt><dd><b>${m2(sum.area - sum.exposed)}</b> (${pc(sum.area - sum.exposed)})</dd></dl>`);
-  const scale = ColourScales.preferred('sunExposure');
-  setHtml($('exposureLegend'), expo.shown && expo.on ? `${colourLegendHtml(scale, 'Time in sun', '%')}<div class="exposure-ends"><span>Always shaded</span><span>Always in sun</span></div>` : '');
+  else if (stats && sv) setHtml($('exposureStats'), `<dl class="wx exposure-stats"><dt>Area analysed</dt><dd><b>${m2(sum.area)}</b></dd>
+    <dt>Mean over the area</dt><dd><b>${amount(sum.mean)}</b></dd>
+    <dt>Highest</dt><dd><b>${amount(sum.max)}</b></dd></dl>`);
+  const ends = sv?.id === 'time' ? '<div class="exposure-ends"><span>Always shaded</span><span>Always in sun</span></div>' : '';
+  setHtml($('exposureLegend'), expo.shown && expo.on && sv ? `${colourLegendHtml(sv.scale, sv.title, sv.unit)}${ends}` : '');
 }
 
 // The meshes the wind meets: those of every object shown, blocks included, leaving out vegetation
@@ -4121,7 +4215,8 @@ function showExposureHelp() {
   Dialog.open({ title: 'Sun exposure', html: true, width: 440, body: `<p>How often each part of some surfaces can see the sun over a period, ignoring cloud: the share of the times tested, while the sun is up, that the sun reaches it.</p>
     <p>The widget has three tabs. <b>Select</b>: the surfaces to analyse. <b>Analyse</b>: the period, and how finely to test it. <b>Results</b>: the areas in sun and shade, and the colours. A dot on Results shows new results there.</p>
     <p><b>Select:</b> tick one or more layers, and add objects one by one: press a picker (the pencil by Layers or Objects) and click objects on the model to add them or their layers, or take them out again; Esc or the button again stops. <b>Add the selection</b> adds the objects selected in the model. All the objects on the layers ticked are analysed, with the objects added. Each object is tested on the side facing most nearly up; <b>Flip sides</b> tests the other side instead. <b>Ground/roof only</b> keeps just the parts facing within 45° of straight up, leaving out walls and the like.</p>
-    <p>Under the results: the area analysed, and how much of it is in sun and shaded on average over the period.</p>
+    <p><b>Results</b> shows the time in sun: under it, the area analysed, and how much of it is in sun and shaded on average over the period.</p>
+    <p>With a weather file, <b>Show</b> also offers irradiance: the sun’s and sky’s radiation reaching the surfaces, in W/m² on average over the times tested (night included), in all, direct (the sun) or diffuse (the sky); and <b>Irradiation</b>, the total over the period in kWh/m² (for a time span longer than one time). These come from a sky dome: the radiation from each of 145 patches of the sky, summed over the period from the weather file (each time’s sun in the patch it is in, the diffuse spread evenly over the sky), then each point’s view of every patch, blocked or not, weighted by the angle it meets the surface at. Light reflected from the ground and other surfaces is not counted. The irradiance views share a scale, from 0 to a round number above the highest total.</p>
     <p><b>Date span</b> and <b>Time span</b> are periods round the date and time in the Date and Time widgets, shown beside each, both ends included: 1 week is three days either side, 1 hour half an hour either side. Every day in the dates is tested at the times, every <b>Interval</b>. Change the Date widget and the results follow it.</p>
     <p><b>Within</b> limits the surfaces to those within a distance (in plan) of a point on the model, so part of a big area, such as the ground of a whole masterplan, can be tested at a fine spacing. Its target button picks the point (with Anywhere chosen, that sets it to 25 m); until then, it is where the first object was picked.</p>
     <p><b>Grid spacing</b> is the most distance between the points tested on the surfaces: closer gives a finer result and takes longer. The colours blend between the points. <b>Coarse</b>, <b>Medium</b> and <b>Fine</b> work out a spacing from the area tested, for about 10,000, 100,000 or 1,000,000 points; the spacing used is shown when the results are ready. Surfaces already more detailed than the spacing keep their own points, so the count can come out higher.</p>
@@ -4197,6 +4292,7 @@ function bindExposurePanel() {
   // Ticking it again also restarts a stopped run.
   $('exposureAuto').addEventListener('change', (e) => setExposure({ auto: e.target.checked, ...(e.target.checked ? { stoppedKey: '' } : {}) }));
   $('exposureStop').addEventListener('click', stopExposure);
+  $('exposureView').addEventListener('change', (e) => setExposureView(e.target.value));
   // Esc puts the picker down.
   window.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && expo.picking) { e.preventDefault(); e.stopPropagation(); setExposurePicking(false); }

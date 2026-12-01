@@ -298,6 +298,8 @@
         <label class="check" title="Recalculate as soon as anything changes. Off: the results stay as they are; tick it again to bring them up to date"><input type="checkbox" id="exposureAuto"> Update automatically</label>
       </div>
       <div class="tab-page" role="tabpanel" id="exposurePageResults" aria-labelledby="exposureTabResults" data-page="results" hidden>
+        <label class="field-label exposure-inline" data-full><span>Show</span><select class="exposure-span expo-view" id="exposureView" title="What the colours show. Irradiance needs a weather file"></select></label>
+        <div class="fine" id="exposureViewNote" data-full hidden></div>
         <div id="exposureStats" class="sun-weather" hidden data-full></div>
         <div id="exposureLegend"></div>
         <div class="fine" id="exposureNone" data-full>No results yet.</div>
