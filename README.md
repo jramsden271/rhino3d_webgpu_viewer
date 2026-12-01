@@ -620,9 +620,10 @@ The progress and status show under every tab.
   **Ground/roof only** keeps just the faces within 45° of straight up (turned up, before any flip),
   leaving out walls and the like. While picking, a marker follows the surface under the cursor.
 - **Within** limits the surfaces to those within a distance (in plan) of a point, so part of a big
-  area can be tested at a fine spacing. Its target button picks the point on the model; until then
-  it is where the first object was picked.
-- **Date span** and **Time span** are periods round the Date and Time widgets' date and time, shown beside each,
+  area can be tested at a fine spacing. Its target button picks the point on the model, with a
+  target cursor and a dashed ring at the Within distance following it; until then it is where the first
+  object was picked.
+- **Date span** and **Time span** (a single day and time to start with) are periods round the Date and Time widgets' date and time, shown beside each,
   both ends included. Every day in the dates is tested at the times, every **Interval** (5 to 60
   minutes), and the results follow the Date and Time widgets.
   - Date span: Single day; 1 week (±3 days: 15 August gives 12-18 August); 1 month (±15 days);
@@ -632,8 +633,9 @@ The progress and status show under every tab.
     day. They stop at midnight rather than running into the next day.
 - **Grid spacing** (0.1 to 10 m) is the most distance between the points tested. The objects'
   render meshes are joined and their long edges split until none is longer, so no meshing is
-  needed in Rhino. Edges sharper than 40° keep a normal for each side. A new layer starts at the
-  finest spacing that gives about 200,000 points.
+  needed in Rhino. Edges sharper than 40° keep a normal for each side. It starts at Coarse; with a
+  spacing in metres chosen, a new choice of surfaces resets it to the finest that gives about
+  200,000 points.
 - What casts shadows is what is shown: hide a layer or an object and the results update without
   it. Materials more than 40% transparent do not cast shadows, as for the sun. Any change to the
   model (hidden objects, layers, moves between layers, materials, blocks, location or north)
