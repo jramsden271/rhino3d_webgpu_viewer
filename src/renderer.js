@@ -1151,7 +1151,10 @@ const SUN_PATH_STYLE = {
 export class Renderer {
   static async create(canvas) {
     if (!navigator.gpu) throw new Error('NO_WEBGPU');
-    const adapter = await navigator.gpu.requestAdapter({ powerPreference: 'high-performance' });
+    // The faster GPU, where there are two. Windows ignores the request (and Chrome warns that it
+    // does), so it is not made there: https://crbug.com/369219127
+    const windows = /Windows/.test(navigator.userAgentData?.platform || navigator.userAgent);
+    const adapter = await navigator.gpu.requestAdapter(windows ? {} : { powerPreference: 'high-performance' });
     if (!adapter) throw new Error('NO_ADAPTER');
     const lim = adapter.limits;
     const device = await adapter.requestDevice({ requiredLimits: { maxBufferSize: lim.maxBufferSize } });
