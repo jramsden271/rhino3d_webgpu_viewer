@@ -860,8 +860,8 @@ Click **Tools → Measure** for the distance between two points on the model. Pr
 click two points: each snaps to the surface under the cursor, as when placing a person, and a line
 follows the cursor from the first. The straight-line distance shows in the widget, with its
 horizontal and vertical parts, and on the model beside the line. Lengths are in the model's units
-(12,346 mm, 21.710 m, 71.230 ft). Press **Measure** again to clear it and measure something
-else; `Esc` stops picking. The measurement goes when the widget or the model is closed.
+(12,346 mm, 21.710 m, 71.230 ft). While picking, the button reads **Cancel** (as does
+`Esc`); with a measurement it reads **Clear**, which clears it and goes back to **Measure**. The measurement goes when the widget or the model is closed.
 
 ## Lights
 

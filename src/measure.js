@@ -1,10 +1,11 @@
 // The Measure widget (Tools menu): the distance between two points clicked on the model.
 //
-// Measure starts picking: the cursor's marker snaps to the surface under it (as when placing a
-// person or a lamp), the first click sets one end and the second the other. While the second is
-// chosen, a line runs from the first to the marker. The result stays, drawn on the model as a line
-// with its length beside it, until Measure is pressed again (which clears it and starts again), the
-// widget is closed or the model changes. Lengths are in the model's units.
+// The widget's one button follows the measurement: Measure starts picking (as does opening the
+// widget); while picking it is Cancel; with a result it is Clear, which goes back to Measure.
+// Picking: the cursor's marker snaps to the surface under it (as when placing a person or a lamp),
+// the first click sets one end and the second the other. While the second is chosen, a line runs
+// from the first to the marker. The result stays, drawn on the model as a line with its length
+// beside it, until cleared, the widget is closed or the model changes. Lengths are in the model's units.
 
 // Each unit's symbol and the decimal places shown (about a millimetre, or a hundredth of an inch).
 const UNITS = {
@@ -35,9 +36,15 @@ export function createMeasureTool(ctx) {
     sync();
   }
 
-  // Measure: clears the result and picks again; pressed again before the first point, cancels.
+  // The button: Cancel while picking, Clear with a result, otherwise Measure.
+  function press() {
+    if (S.picking) cancel();
+    else if (S.a && S.b) { clear(); sync(); }
+    else start();
+  }
+
+  // Starts picking, afresh.
   function start() {
-    if (S.picking && !S.a) { setPicking(false); return; }
     token++;
     S.a = S.b = null;
     S.picking = false;
@@ -93,7 +100,9 @@ export function createMeasureTool(ctx) {
   };
 
   function sync() {
-    $('measureStart').setAttribute('aria-pressed', String(S.picking));
+    const btn = $('measureStart'), done = !!(S.a && S.b);
+    btn.textContent = S.picking ? 'Cancel' : done ? 'Clear' : 'Measure';
+    btn.title = S.picking ? 'Stop picking points (Esc)' : done ? 'Clear the measurement' : 'Click this, then two points on the model';
     if (!S.panel) return;
     const m = ctx.model, u = m?.units;
     let html;
@@ -132,11 +141,11 @@ export function createMeasureTool(ctx) {
   function help() {
     ctx.Dialog.open({ title: 'Measure', html: true, width: 400, body: `<p>The distance between two points on the model, in the model’s units.</p>
       <p>Press <b>Measure</b>, then click two points: each snaps to the surface under the cursor. The straight-line distance shows in the widget and on the model, with its horizontal and vertical parts.</p>
-      <p>Press <b>Measure</b> again to clear it and measure something else. <kbd>Esc</kbd> stops picking. Drag to move the view while picking.</p>` });
+      <p>While picking, the button is <b>Cancel</b> (or press <kbd>Esc</kbd>); with a measurement, it is <b>Clear</b>, which clears it ready to measure again. Drag to move the view while picking.</p>` });
   }
 
   function bind() {
-    $('measureStart').addEventListener('click', start);
+    $('measureStart').addEventListener('click', press);
     $('measureClose').addEventListener('click', () => S.panel && toggle());
     $('measureHelp').addEventListener('click', help);
     sync();
