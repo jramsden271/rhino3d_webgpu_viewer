@@ -854,6 +854,15 @@ texels that see nothing are added up. The texels that see surfaces, above and be
 give the Thermal comfort panel its reflected light and sun-warmed surfaces. `node tools/test-skyview.js` checks the weights against
 open sky, half a sky, and walls of known height.
 
+## Measure
+
+Click **Tools → Measure** for the distance between two points on the model. Press **Measure**, then
+click two points: each snaps to the surface under the cursor, as when placing a person, and a line
+follows the cursor from the first. The straight-line distance shows in the widget, with its
+horizontal and vertical parts, and on the model beside the line. Lengths are in the model's units
+(12,346 mm, 21.710 m, 71.230 ft). Press **Measure** again to clear it and measure something
+else; `Esc` stops picking. The measurement goes when the widget or the model is closed.
+
 ## Lights
 
 Point and spot lights light the model in any shading mode; they show best at night. Click
@@ -1039,6 +1048,7 @@ src/exposure.js          sun exposure: the times in a period, and the surface to
 src/wind.js              Wind (CFD-lite): the grid round the model, the model in cells, the widget and its map
 src/lbm.js               the lattice Boltzmann wind solver (WebGPU compute)
 src/person.js            the person drawn in the model, standing or sitting on a stool; the walking figure's poses
+src/measure.js           Measure: the distance between two points picked on the model, and its widget
 src/skyview.js           sky view: the hemicube layout, sky view factors, and the fisheye picture
 src/epw.js               EnergyPlus weather files: location and hourly weather by date and time
 src/clouds.js            cloud cover, sun and sky strength from the weather file; clear-sky models

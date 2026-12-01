@@ -782,6 +782,16 @@ body.walking .walk-frame { display: block; }
 #personPlace[aria-pressed="true"] { background: var(--accent-soft); color: var(--accent); }
 .person-buttons { display: flex; gap: 6px; flex-wrap: wrap; }
 .person-buttons .btn[hidden] { display: none; }
+/* Measure (measure.js): the line between the two points, drawn over the model, and its length. */
+.measure-overlay { position: fixed; inset: 0; width: 100%; height: 100%; pointer-events: none; overflow: visible; }
+.measure-overlay[hidden] { display: none; }
+.measure-overlay line.halo { stroke: rgba(0, 0, 0, 0.55); stroke-width: 5; stroke-linecap: round; }
+.measure-overlay line.ink { stroke: #f2b100; stroke-width: 2.5; stroke-linecap: round; }
+.measure-overlay circle.end { fill: #f2b100; stroke: #222; stroke-width: 1.5; }
+.measure-label { position: fixed; top: 0; left: 0; padding: 2px 8px; border-radius: 6px; background: rgba(20, 20, 20, 0.82); color: #fff; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
+.measure-label[hidden] { display: none; }
+.measure-length { font-size: 18px; line-height: 1.3; }
+#gfx.measuring, #gfx.measuring.dragging { cursor: crosshair; }
 #gfx.over-person { cursor: pointer; }
 #gfx.dragging.person-drag { cursor: grabbing; }
 .person-card { min-width: 280px; max-width: min(340px, calc(100vw - 24px)); max-height: 70vh; }

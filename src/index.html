@@ -13,6 +13,8 @@
 <body>
 <div id="app">
   <canvas id="gfx" tabindex="0" aria-label="3D model view"></canvas>
+  <svg id="measureOverlay" class="measure-overlay" hidden aria-hidden="true"><line class="halo"/><line class="ink"/><circle class="end" r="4"/><circle class="end" r="4"/></svg>
+  <div id="measureLabel" class="measure-label" hidden></div>
   <div id="diag" class="diag" hidden></div>
   <div id="walkStick" class="walk-stick" aria-hidden="true"><div></div></div>
   <div id="drivePad" class="drive-pad" aria-label="Driving controls">
@@ -241,6 +243,18 @@
       <div class="sky-opts" data-full>
         <label class="field-row" title="Sky mask: the sky white, everything else black. Fisheye: the model in its colours">Picture <select id="skyViewMode"><option value="mask">Sky mask</option><option value="fisheye">Fisheye</option></select></label>
         <label class="check" title="The sun's path on the Date widget's date, a dot each hour, and the sun at the Time widget's time"><input type="checkbox" id="skyViewSunPath"> Sun path</label>
+      </div>
+    </div>
+  </section>
+  <section id="measurePanel" class="chrome panel sun-panel" hidden aria-label="Measure" data-min>
+    <div class="panel-head">
+      <span class="panel-title"><svg viewBox="0 0 24 24"><path d="M2.5 15.5 15.5 2.5l6 6-13 13z"/><path d="M6.5 11.5 9 14M9.5 8.5l1.5 1.5M12.5 5.5 15 8"/></svg>Measure</span>
+      <span class="panel-actions"><button class="x q" id="measureHelp" aria-label="About measuring" title="About measuring">?</button><button class="x" id="measureClose" aria-label="Close measure panel" title="Close">×</button></span>
+    </div>
+    <div class="sun-body">
+      <div id="measureRead" class="sun-read"></div>
+      <div class="person-buttons" data-full>
+        <button class="btn small" id="measureStart" aria-pressed="false" title="Clears the last measurement; then click two points on the model (Esc to cancel)">Measure</button>
       </div>
     </div>
   </section>
