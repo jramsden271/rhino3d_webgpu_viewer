@@ -3893,6 +3893,8 @@ function setExposurePicking(mode) {
   if (!pickingSpot() && state.walkMarker) { placing.next = null; state.walkMarker = null; redraw(); }
 }
 
+const WITHIN_DEFAULT = 25; // metres: Within's distance when a centre is placed with Anywhere chosen
+
 // A picker's click on the model: the object under it, or its layer, in or out of the choice; or
 // the centre for Within. The first object picked also places the centre, if there is none yet.
 function pickExposure(e) {
@@ -3900,7 +3902,8 @@ function pickExposure(e) {
   if (mode === 'centre') setExposurePicking(false);
   pickAt(e).then((h) => {
     if (!h?.p) return;
-    if (mode === 'centre') { setExposure({ centre: h.p }); return; }
+    // A centre placed means a distance round it: Anywhere becomes the usual one.
+    if (mode === 'centre') { setExposure({ centre: h.p, radius: expo.radius || WITHIN_DEFAULT }); return; }
     const o = model.objects[h.id];
     if (!isSurfaceObject(o)) return;
     if (!expo.centre) expo.centre = h.p;
@@ -3926,11 +3929,13 @@ function flashExposureRow(key) {
 // Each frame.
 function positionWithinRing() {
   const svg = $('withinOverlay'), on = expo.picking === 'centre' && !!model;
-  const hover = on && expo.radius > 0 ? state.walkMarker?.p : null, set = on ? expo.centre : null;
+  // The ring under the cursor at the distance a click gives (Anywhere becomes WITHIN_DEFAULT).
+  const hover = on ? state.walkMarker?.p : null, set = on ? expo.centre : null;
   svg.toggleAttribute('hidden', !hover && !set); // an SVG element has no hidden property
   if (!hover && !set) return;
-  const r = expo.radius / model.metresPerUnit, N = 96;
-  const ring = (p) => {
+  const N = 96;
+  const ring = (p, m) => {
+    const r = m / model.metresPerUnit;
     if (!p || !(r > 0)) return '';
     let d = '', pen = false;
     for (let i = 0; i <= N; i++) {
@@ -3941,7 +3946,7 @@ function positionWithinRing() {
     }
     return d;
   };
-  const dHover = ring(hover), dSet = ring(set), c = set && toScreen(set), dot = svg.querySelector('circle.set');
+  const dHover = ring(hover, expo.radius || WITHIN_DEFAULT), dSet = ring(set, expo.radius), c = set && toScreen(set), dot = svg.querySelector('circle.set');
   for (const el of svg.querySelectorAll('path:not(.set)')) el.setAttribute('d', dHover);
   for (const el of svg.querySelectorAll('path.set')) el.setAttribute('d', dSet);
   dot.style.display = c ? '' : 'none';
@@ -4117,7 +4122,7 @@ function showExposureHelp() {
     <p><b>Select:</b> tick one or more layers, and add objects one by one: press a picker (the pencil by Layers or Objects) and click objects on the model to add them or their layers, or take them out again; Esc or the button again stops. <b>Add the selection</b> adds the objects selected in the model. All the objects on the layers ticked are analysed, with the objects added. Each object is tested on the side facing most nearly up; <b>Flip sides</b> tests the other side instead. <b>Ground/roof only</b> keeps just the parts facing within 45° of straight up, leaving out walls and the like.</p>
     <p>Under the results: the area analysed, and how much of it is in sun and shaded on average over the period.</p>
     <p><b>Date span</b> and <b>Time span</b> are periods round the date and time in the Date and Time widgets, shown beside each, both ends included: 1 week is three days either side, 1 hour half an hour either side. Every day in the dates is tested at the times, every <b>Interval</b>. Change the Date widget and the results follow it.</p>
-    <p><b>Within</b> limits the surfaces to those within a distance (in plan) of a point on the model, so part of a big area, such as the ground of a whole masterplan, can be tested at a fine spacing. Its target button picks the point; until then, it is where the first object was picked.</p>
+    <p><b>Within</b> limits the surfaces to those within a distance (in plan) of a point on the model, so part of a big area, such as the ground of a whole masterplan, can be tested at a fine spacing. Its target button picks the point (with Anywhere chosen, that sets it to 25 m); until then, it is where the first object was picked.</p>
     <p><b>Grid spacing</b> is the most distance between the points tested on the surfaces: closer gives a finer result and takes longer. The colours blend between the points. <b>Coarse</b>, <b>Medium</b> and <b>Fine</b> work out a spacing from the area tested, for about 10,000, 100,000 or 1,000,000 points; the spacing used is shown when the results are ready. Surfaces already more detailed than the spacing keep their own points, so the count can come out higher.</p>
     <p>What shades the surfaces is what is shown: hide a layer or an object, and the results update without it. Times are the location’s clock time, as in the Time widget.</p>
     <p>With <b>Update automatically</b> off, the results stay as they are while you change the settings, which keeps long periods quick to set up. Tick it again to calculate.</p>
