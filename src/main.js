@@ -3921,21 +3921,31 @@ function flashExposureRow(key) {
   row.classList.add('flash');
 }
 
-// While picking the centre for Within, a ring round the point under the cursor, level, at the
-// Within distance: the area that would be analysed. Each frame.
+// While picking the centre for Within: a ring round the point under the cursor, level, at the
+// Within distance (the area that would be analysed), and in grey, the centre set now and its ring.
+// Each frame.
 function positionWithinRing() {
-  const svg = $('withinOverlay'), p = expo.picking === 'centre' && expo.radius > 0 ? state.walkMarker?.p : null;
-  svg.toggleAttribute('hidden', !p); // an SVG element has no hidden property
-  if (!p) return;
+  const svg = $('withinOverlay'), on = expo.picking === 'centre' && !!model;
+  const hover = on && expo.radius > 0 ? state.walkMarker?.p : null, set = on ? expo.centre : null;
+  svg.toggleAttribute('hidden', !hover && !set); // an SVG element has no hidden property
+  if (!hover && !set) return;
   const r = expo.radius / model.metresPerUnit, N = 96;
-  let d = '', pen = false;
-  for (let i = 0; i <= N; i++) {
-    const a = (i / N) * 2 * Math.PI, s = toScreen([p[0] + r * Math.cos(a), p[1] + r * Math.sin(a), p[2]]);
-    if (!s) { pen = false; continue; } // behind the camera
-    d += `${pen ? 'L' : 'M'}${s[0].toFixed(1)} ${s[1].toFixed(1)}`;
-    pen = true;
-  }
-  for (const el of svg.querySelectorAll('path')) el.setAttribute('d', d);
+  const ring = (p) => {
+    if (!p || !(r > 0)) return '';
+    let d = '', pen = false;
+    for (let i = 0; i <= N; i++) {
+      const a = (i / N) * 2 * Math.PI, s = toScreen([p[0] + r * Math.cos(a), p[1] + r * Math.sin(a), p[2]]);
+      if (!s) { pen = false; continue; } // behind the camera
+      d += `${pen ? 'L' : 'M'}${s[0].toFixed(1)} ${s[1].toFixed(1)}`;
+      pen = true;
+    }
+    return d;
+  };
+  const dHover = ring(hover), dSet = ring(set), c = set && toScreen(set), dot = svg.querySelector('circle.set');
+  for (const el of svg.querySelectorAll('path:not(.set)')) el.setAttribute('d', dHover);
+  for (const el of svg.querySelectorAll('path.set')) el.setAttribute('d', dSet);
+  dot.style.display = c ? '' : 'none';
+  if (c) { dot.setAttribute('cx', c[0]); dot.setAttribute('cy', c[1]); }
 }
 
 // The objects selected in the model that hold surfaces.

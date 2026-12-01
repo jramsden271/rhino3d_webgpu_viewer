@@ -829,6 +829,10 @@ label.expo-row { cursor: pointer; }
 .within-overlay path { fill: none; stroke-linejoin: round; }
 .within-overlay path.halo { stroke: rgba(0, 0, 0, 0.55); stroke-width: 4.5; }
 .within-overlay path.ink { stroke: #f2b100; stroke-width: 2; stroke-dasharray: 8 5; }
+/* The centre set now, while picking a new one: grey. */
+.within-overlay path.halo.set { stroke: rgba(0, 0, 0, 0.4); }
+.within-overlay path.ink.set { stroke: #a6a6a6; }
+.within-overlay circle.set { fill: #a6a6a6; stroke: #222; stroke-width: 1.5; }
 .measure-overlay circle.end { fill: #f2b100; stroke: #222; stroke-width: 1.5; }
 .measure-label { position: fixed; top: 0; left: 0; padding: 2px 8px; border-radius: 6px; background: rgba(20, 20, 20, 0.82); color: #fff; font-size: 12.5px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; pointer-events: none; }
 .measure-label[hidden] { display: none; }
