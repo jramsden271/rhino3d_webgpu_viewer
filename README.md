@@ -634,7 +634,7 @@ The progress and status show under every tab.
     day. They stop at midnight rather than running into the next day.
 - **Grid spacing** (0.1 to 10 m) is the most distance between the points tested. The objects'
   render meshes are joined and their long edges split until none is longer, so no meshing is
-  needed in Rhino. Edges sharper than 40° keep a normal for each side. It starts at Coarse; with a
+  needed in Rhino. Edges sharper than 40° keep a normal for each side. It starts at Medium; with a
   spacing in metres chosen, a new choice of surfaces resets it to the finest that gives about
   200,000 points.
 - What casts shadows is what is shown: hide a layer or an object and the results update without
