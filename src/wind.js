@@ -414,7 +414,6 @@ export function createWindTool(app) {
   }
 
   function sync() {
-    app.syncToolsButton();
     if (!W.panel) return;
     const w = wind(), r = W.run, model = app.model;
     $('windOn').checked = W.on;

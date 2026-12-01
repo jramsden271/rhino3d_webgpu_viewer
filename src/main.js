@@ -26,6 +26,7 @@ import { DEMO_3DM } from './demo.js';
 import { Widgets } from './widgets.js';
 import { PERSON_COLOUR, PERSON_HEIGHT, personGeometry } from './person.js';
 import { createWindTool } from './wind.js';
+import { createMeasureTool } from './measure.js';
 import { drawSkyView, skyFaces, skyViewFactors, skyViewPoint, surroundingPoints, surroundingsView } from './skyview.js';
 
 const $ = (id) => document.getElementById(id);
@@ -164,7 +165,7 @@ if (prefs.drive) {
 const moving = () => walker.active || driver.active;
 const choosingStart = () => walker.placing || driver.placing;
 // Whether a click in the model picks a spot (the marker follows the cursor).
-const pickingSpot = () => choosingStart() || expo.picking || state.person.placing;
+const pickingSpot = () => choosingStart() || expo.picking || state.person.placing || !!measureTool?.state.picking;
 if (prefs.walk) {
   walker.settings.collide = prefs.walk.collide !== false;
   walker.settings.fly = prefs.walk.fly === true;
@@ -439,7 +440,7 @@ function loop() {
     renderer.draw(lastFrame);
     if (thumb.take) { thumb.take = false; captureThumb(); } // the frame can only be read before this task ends
     if (state.devMode) diagFrame(t);
-    positionInspector(); positionPersonCard(); syncCompass();
+    positionInspector(); positionPersonCard(); measureTool?.position(); syncCompass();
     if (comfortShown()) checkSunlight();
     if (comfortShown() || state.skyView.panel) checkSkyView();
     if (comfortShown()) checkSurroundings();
@@ -2253,6 +2254,7 @@ function resetObjectState() {
   syncHiddenButton();
   resetExposure();
   windTool?.reset();
+  measureTool?.reset();
 }
 
 let flagsHidden = '';
@@ -2838,7 +2840,6 @@ function syncWeatherPanel() {
   $('weatherOn').checked = state.weatherOn;
   $('weatherQuick').setAttribute('aria-pressed', String(state.weatherOn));
   document.querySelector('[data-act="weather"]').setAttribute('aria-pressed', String(state.weatherPanel));
-  syncToolsButton();
   syncViewChecks();
   if (!state.weatherPanel) return;
   const loc = activeLocation(), e = site.epw;
@@ -3860,6 +3861,7 @@ function setExposureLayer(layer) {
 }
 
 function setExposurePicking(on) {
+  if (on) measureTool?.cancel();
   expo.picking = on && !!model;
   canvas.classList.toggle('picking', expo.picking);
   $('exposurePick').setAttribute('aria-pressed', String(expo.picking));
@@ -3903,7 +3905,6 @@ function syncExposureProgress() {
 
 function syncExposurePanel() {
   if (!exposureBound) return;
-  syncToolsButton();
   if (!expo.panel) return;
   const located = !!activeLocation();
   $('exposureRead').hidden = located;
@@ -3977,13 +3978,31 @@ var windTool = createWindTool({ // var: the hooks below may run before this line
   weatherNow: () => { if (!site.epw) return null; const { month, day } = dateFromDayOfYear(EPW_YEAR, state.sun.doy); return site.epw.at(month, day, state.sun.hour); },
   whenText: () => `${dayName(state.sun.doy)} ${fmtHour(state.sun.hour)}`,
   redraw, setHtml, colourLegendHtml, setColourScale, openAttachDialog,
-  syncToolsButton: () => syncToolsButton(), setToolOpen: (open) => toolsList?.setOpen('wind', open),
+  setToolOpen: (open) => toolsList?.setOpen('wind', open),
 });
 
-// The Tools button is pressed while any widget it opens is open.
-function syncToolsButton() {
-  $('btnTools').setAttribute('aria-pressed', String(!!(expo.panel || windTool?.state.panel || state.skyView.panel || state.mrtPanel || state.person.panel || state.weatherPanel || state.comfort.panel || state.lightsPanel)));
-}
+// The Measure widget (measure.js). Picking uses the marker that shows where a person would be placed.
+var measureTool = createMeasureTool({ // var: as windTool
+  $, get model() { return model; }, pickAt, toScreen, Dialog, redraw,
+  hoverPoint: () => state.walkMarker?.p ?? null,
+  canPick: () => !moving(),
+  onPicking: (on) => {
+    canvas.classList.toggle('measuring', on);
+    if (on) {
+      setPersonPlacing(false);
+      setExposurePicking(false);
+      $('walkPlaceHint').innerHTML = 'Click two points to measure between · drag to move the view · <kbd>Esc</kbd> to cancel';
+      $('walkPlaceHint').hidden = false;
+      if (hoverAt) showWalkMarker(hoverAt);
+      canvas.focus();
+    } else {
+      $('walkPlaceHint').hidden = !choosingStart() && !state.person.placing;
+      if (!pickingSpot() && state.walkMarker) { placing.next = null; state.walkMarker = null; redraw(); }
+    }
+  },
+  setToolOpen: (open) => toolsList?.setOpen('measure', open),
+});
+
 
 function showExposureHelp() {
   Dialog.open({ title: 'Sun exposure', html: true, width: 440, body: `<p>How often each part of a layer’s objects can see the sun over a period, ignoring cloud: the share of the times tested, while the sun is up, that the sun reaches it.</p>
@@ -3998,12 +4017,13 @@ function showExposureHelp() {
 }
 
 function bindExposurePanel() {
-  toolsList = new ChoiceList({ label: 'Tools', onPick: (id) => { if (id === 'exposure') toggleExposurePanel(); else if (id === 'skyView') toggleSkyViewPanel(); else if (id === 'mrt') toggleMrtPanel(); else if (id === 'person') togglePersonPanel(); else if (id === 'wind') windTool.toggle(); } });
+  toolsList = new ChoiceList({ label: 'Tools', onPick: (id) => { if (id === 'exposure') toggleExposurePanel(); else if (id === 'skyView') toggleSkyViewPanel(); else if (id === 'mrt') toggleMrtPanel(); else if (id === 'person') togglePersonPanel(); else if (id === 'wind') windTool.toggle(); else if (id === 'measure') measureTool.toggle(); } });
   toolsList.setGroups([{ items: [{ id: 'person', label: 'People', title: 'Place people in the model: click one to see thermal comfort, the radiant temperature and sky view where they stand' },
     { id: 'exposure', label: 'Sun exposure', title: 'How often surfaces see the sun over a period' },
     { id: 'wind', label: 'Wind (CFD-lite)', title: 'Where the wind is sheltered and exposed round the model, from a quick wind simulation' },
     { id: 'skyView', label: 'Sky view', title: 'How much of the sky the person can see, as a number and a fisheye picture' },
-    { id: 'mrt', label: 'Radiant temperature', title: 'The mean radiant temperature where the person stands, and how sun, sky and ground make it up' }] }]);
+    { id: 'mrt', label: 'Radiant temperature', title: 'The mean radiant temperature where the person stands, and how sun, sky and ground make it up' },
+    { id: 'measure', label: 'Measure', title: 'The distance between two points on the model' }] }]);
   toolsMenu = new ToolbarMenu($('btnTools'), { label: 'Tools' });
   // Weather, thermal comfort and lights: the toolbar's controls for them, their on/off icons
   // included, live in this menu, above the analysis tools.
@@ -4138,6 +4158,7 @@ function bindPointer() {
       if (choosingStart()) startWalkAt(e);
       else if (expo.picking) pickExposureLayer(e);
       else if (state.person.placing) placePersonAt(e);
+      else if (measureTool.state.picking) measureTool.clickAt(e);
       else if (walker.active && !walker.pending && personAt(e) != null) selectPerson(personAt(e));
       else pickAt(e).then((h) => selectObject(h ? h.id : null, h ? h.p : null, e.shiftKey));
     }
@@ -4442,7 +4463,6 @@ function toggleLightsPanel() {
   state.lightsPanel = !state.lightsPanel;
   $('lightsPanel').hidden = !state.lightsPanel;
   document.querySelector('[data-act="lights"]').setAttribute('aria-pressed', String(state.lightsPanel));
-  syncToolsButton();
   syncLightsPanel();
 }
 
@@ -4578,6 +4598,7 @@ function onKey(e) {
   }
   if (walker.placing && k === 'escape') { e.preventDefault(); walker.exit(); return; }
   if (state.person.placing && k === 'escape') { e.preventDefault(); setPersonPlacing(false); return; }
+  if (measureTool.state.picking && k === 'escape') { e.preventDefault(); measureTool.cancel(); return; }
   if (driver.placing && k === 'escape') { e.preventDefault(); driver.exit(); return; }
   const actions = {
     f: zoomExtents,
@@ -4788,7 +4809,9 @@ function showWalkMarker(at) {
     if (pickingSpot()) {
       // At least about 12 pixels across, so it shows from far off too. The car's is its length across.
       const px = h && (2 * V3.len(V3.sub(h.p, camera.eye)) * Math.tan(camera.fov / 2)) / canvas.clientHeight;
-      state.walkMarker = h ? { p: h.p, r: Math.max((driver.placing ? DRIVE_MARKER : WALK_MARKER) / (METRES_PER_UNIT[model.units] || 1), 6 * px) } : null;
+      // Measuring: just the 12 pixels, to show the point picked.
+      const r = measureTool.state.picking ? 0 : (driver.placing ? DRIVE_MARKER : WALK_MARKER) / (METRES_PER_UNIT[model.units] || 1);
+      state.walkMarker = h ? { p: h.p, r: Math.max(r, 6 * px) } : null;
       redraw();
     }
   }).finally(() => {
@@ -5181,6 +5204,7 @@ function setPersonHover(id) {
 // Placing: the cursor shows the spot under it (as when choosing where to walk); a click puts a new
 // person there. On a wall, the person stands at its foot, on the side it was clicked from.
 function setPersonPlacing(on) {
+  if (on) measureTool?.cancel();
   const P = state.person;
   P.placing = on && !!model && !moving();
   canvas.classList.toggle('placing', P.placing || choosingStart());
@@ -5415,7 +5439,6 @@ function togglePersonPanel() {
   $('personPanel').hidden = !P.panel;
   toolsList?.setOpen('person', P.panel);
   if (!P.panel) setPersonPlacing(false);
-  syncToolsButton();
   syncPersonPanel();
 }
 
@@ -5609,7 +5632,6 @@ function toggleComfortPanel() {
   C.panel = !C.panel;
   $('comfortPanel').hidden = !C.panel;
   document.querySelector('[data-act="comfort"]').setAttribute('aria-pressed', String(C.panel));
-  syncToolsButton();
   if (C.panel) { syncComfortPanel(); checkSunlight(); }
 }
 
@@ -5782,7 +5804,6 @@ function toggleMrtPanel() {
   state.mrtPanel = !state.mrtPanel;
   $('mrtPanel').hidden = !state.mrtPanel;
   toolsList?.setOpen('mrt', state.mrtPanel);
-  syncToolsButton();
   if (state.mrtPanel) { syncMrtPanel(); checkSunlight(); checkSkyView(); }
 }
 
@@ -5989,7 +6010,6 @@ function toggleSkyViewPanel() {
   V.panel = !V.panel;
   $('skyViewPanel').hidden = !V.panel;
   toolsList?.setOpen('skyView', V.panel);
-  syncToolsButton();
   if (V.panel) { syncSkyViewPanel(); checkSkyView(); }
 }
 
@@ -6905,6 +6925,7 @@ function bindUi() {
   bindLightsPanel();
   bindComfortPanel();
   bindExposurePanel();
+  measureTool.bind();
   windTool.bind();
   bindSkyViewPanel();
   bindMrtPanel();
