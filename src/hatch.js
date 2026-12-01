@@ -10,7 +10,8 @@
 // Loops nest: one inside an even number of others is an outer boundary, inside an odd number a
 // hole in the smallest boundary round it. Each boundary and its holes are triangulated (earcut).
 
-import earcut from 'earcut';
+// By path, not package name, so src/index.html also runs unbundled (the browser can't resolve bare names).
+import earcut from '../node_modules/earcut/src/earcut.js';
 
 const CLASS = 0x00027ffa, CLASS_UUID = 0x0002fffb, CLASS_END = 0x80027fff;
 // The curve classes loops are written as, by their class ids' bytes as written: ON_LineCurve,
