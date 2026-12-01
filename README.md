@@ -244,7 +244,7 @@ Widgets can be arranged within the column:
     weather file.
   - **Thermal comfort** keeps its UTCI reading, with whether the camera is in sunlight or shade in
     place of the stress category.
-  - **Sun exposure** keeps its switch, progress and legend, with the button that picks the layer from the model in the title bar.
+  - **Sun exposure** keeps its switch, progress and legend.
   - **CFD streamlines** and **CFD map** keep their switch and legends.
   - **Layers** and **Blocks** keep a list up to 300 px tall, without the filter.
   - **Lights** and **Walk** keep their title bar. Walk's **Exit** stops walking, in either state.
@@ -606,11 +606,22 @@ ignoring cloud: the share of the times tested, while the sun is up, that the sun
 point. It needs a location. The results are drawn on the model, coloured from always shaded to
 always in sun (magma), and are not kept: they last until the settings change or the model closes.
 
-- **Surfaces** are a layer's objects: choose the layer, or press the picker and click an object
-  on it. Each object is tested on the side facing most nearly up (an object facing as much down as
+The widget has three tabs: **Select** (the surfaces), **Analyse** (the period and the grid) and
+**Results** (the areas in sun and shade, and the legend). A dot on Results marks new results there.
+The progress and status show under every tab.
+
+- **Select** chooses the surfaces: any number of layers, ticked in the list of layers that hold
+  surfaces, and any number of objects, listed with their layers. The pencil by each list picks
+  from the model: press it, then click objects to add them (or their layers) or take them out
+  again, until Esc or the pencil again. **Add the selection** adds the objects selected in the
+  model, and × takes one out. Everything on the layers ticked is analysed, with the objects added.
+  Each object is tested on the side facing most nearly up (an object facing as much down as
   up, such as a closed solid or a wall, keeps its own sides); **Flip sides** tests the other side.
   **Ground/roof only** keeps just the faces within 45° of straight up (turned up, before any flip),
   leaving out walls and the like. While picking, a marker follows the surface under the cursor.
+- **Within** limits the surfaces to those within a distance (in plan) of a point, so part of a big
+  area can be tested at a fine spacing. Its target button picks the point on the model; until then
+  it is where the first object was picked.
 - **Date span** and **Time span** are periods round the Date and Time widgets' date and time, shown beside each,
   both ends included. Every day in the dates is tested at the times, every **Interval** (5 to 60
   minutes), and the results follow the Date and Time widgets.

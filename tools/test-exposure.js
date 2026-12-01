@@ -3,7 +3,7 @@ const assert = require('assert');
 const fs = require('fs');
 const path = require('path');
 
-const { Meshes, exposureTimes, exposureDays, exposureHours, exposureSunDirs, exposureSurface, exposureLayerMeshes, exposurePointEstimate, exposureSummary, dayOfYear } = { ...require('../src/sun.js'), ...require('../src/mesh.js'), ...require('../src/exposure.js') };
+const { Meshes, exposureTimes, exposureDays, exposureHours, exposureSunDirs, exposureSurface, exposureMeshes, exposurePointEstimate, exposureSummary, dayOfYear } = { ...require('../src/sun.js'), ...require('../src/mesh.js'), ...require('../src/exposure.js') };
 
 const near = (a, b, tol = 1e-9) => Math.abs(a - b) <= tol;
 // Each edge of a mesh, with how many triangles use it.
@@ -100,7 +100,8 @@ const model = {
     { k: 'mesh', ai: { layer: 2 }, parts: [down], xf: null },
   ],
 };
-const objs = exposureLayerMeshes(model, 1, () => false);
+const onLayer1 = (o) => o.ai.layer === 1;
+const objs = exposureMeshes(model, onLayer1, () => false);
 assert.strictEqual(objs.length, 2);
 const s = exposureSurface(objs, { spacing: 1, flip: false, lift: 0.1, weldTol: 1e-6 });
 assert.ok(near(s.area, 16), 'both triangles');
@@ -109,7 +110,8 @@ for (let v = 0; v < s.nrm.length; v += 3) assert.ok(near(s.nrm[v + 2], 1, 1e-6),
 assert.ok(near(s.shown[2], 0.1, 1e-6), 'drawn in front');
 const f = exposureSurface(objs, { spacing: 1, flip: true, lift: 0.1, weldTol: 1e-6 });
 assert.ok(near(f.nrm[2], -1, 1e-6), 'flipped');
-assert.strictEqual(exposureLayerMeshes(model, 1, (i) => i === 0).length, 1, 'hidden objects left out');
+assert.strictEqual(exposureMeshes(model, onLayer1, (i) => i === 0).length, 1, 'hidden objects left out');
+assert.strictEqual(exposureMeshes(model, (o, i) => o.ai.layer === 1 || i === 2, () => false).length, 3, 'a layer and an object');
 assert.strictEqual(exposureSurface([], { spacing: 1, flip: false, lift: 0, weldTol: 1e-6 }).error, 'empty');
 assert.strictEqual(exposureSurface(objs, { spacing: 0.001, flip: false, lift: 0, weldTol: 1e-6 }).error, 'tooMany');
 
