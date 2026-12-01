@@ -50,7 +50,7 @@ The file can be copied anywhere (a project folder, a network drive, an email) an
 | Layers · Blocks · Date widget · Time widget | Toolbar | `L` · `K` · `S` · none |
 | Weather widget · everything under Weather in the render mode menu on or off | Toolbar: Tools → Weather · its sun and cloud icon | |
 | Results files · CFD streamlines | File icon, top left · Toolbar: Results | |
-| Settings (theme, developer mode) · About and privacy | Projects menu (**3DM Viewer**, top left): gear · ⓘ, at the bottom | |
+| Settings (theme, developer mode, clear saved data) · About and privacy | Projects menu (**3DM Viewer**, top left): gear · ⓘ, at the bottom | |
 | Undo · Redo | Arrows next to the file name | `Ctrl+Z` · `Ctrl+Y` (or `Ctrl+Shift+Z`) |
 | Select all visible objects | | `Ctrl+A` (with Layers or Blocks clicked: all its rows) |
 
@@ -63,9 +63,14 @@ makes no requests of its own (no analytics or tracking), except to download a mo
 
 If the browser's saved data for the site gets into a bad state, opening, reading or attaching files can
 stop with no prompt and no error (Edge did this once). The viewer gives the browser a time to answer
-each such step (`answerWithin` in `src/recent.js`) and then says what happened. Clearing the site's
-data in the browser puts it right, though it empties that browser's list of recent projects (the files
-themselves are not touched).
+each such step (`answerWithin` in `src/recent.js`) and then says what happened, with a **Clear saved
+data** button. That button, also in **Settings**, deletes what the browser keeps for the viewer (its
+IndexedDB: the recent projects, their file links, thumbnails, attached files and saved views) and
+reloads the page; ticking **Also reset preferences** clears its local storage too (preferences, widget
+layout, and what is kept for models opened without a project). The files themselves are not touched,
+and projects saved as zips can be opened again from them. If even that gets no answer, clearing the
+site's data in the browser (the icon left of the address bar, then Cookies and site data) does the same,
+and also resets the browser's permissions to read the files.
 
 The **compass** at the bottom left points to north on the screen, from the model's north angle
 (click the file name to see or change it), and turns as the view does. Drag it like a dial to rotate the view, keeping its tilt; the drag

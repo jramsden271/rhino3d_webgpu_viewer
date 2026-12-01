@@ -69,6 +69,21 @@ export const Recent = {
     }), STORE_MS, "The browser's storage for this site did not answer.");
   },
 
+  // Deletes everything kept here: the whole database (projects, their file links, thumbnails, files and
+  // saved state). For when the browser's storage for the site is in a bad state (Settings, Clear saved
+  // data). Rejects when the browser does not answer, or another tab has it open.
+  async clearAll() {
+    const was = this.dbp;
+    this.dbp = null;
+    try { (await answerWithin(was || Promise.resolve(null), 2000, ''))?.close(); } catch (e) { /* never opened, or stuck */ }
+    return answerWithin(new Promise((resolve, reject) => {
+      const r = indexedDB.deleteDatabase('3dm-viewer');
+      r.onsuccess = () => resolve(true);
+      r.onerror = () => reject(r.error);
+      r.onblocked = () => reject(new Error('Another tab with the viewer open is using it: close that tab and try again.'));
+    }), STORE_MS, "The browser's storage for this site did not answer.");
+  },
+
   newId() { return globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}${Math.random().toString(36).slice(2)}`; },
 
   async list() {
