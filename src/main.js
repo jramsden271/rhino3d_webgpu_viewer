@@ -15,7 +15,7 @@ import { SOLARCAL_POSTURES, UTCI_CATEGORIES, UTCI_WIND_MIN, openGroundView, skyL
 import { ColourScales } from './colourscales.js';
 import { RESULT_PARSERS, cfdMapFind, cfdMapValueAt, cfdMapValues, cfdMapVertices, parseResultsFile, resultParsersFor, streamlineVertices } from './results.js';
 import { Meshes } from './mesh.js';
-import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureLayerMeshes, exposurePointEstimate, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
+import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureMeshes, exposurePointEstimate, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
 import { Camera, movementRules } from './camera.js';
 import { ChoiceList, ToolbarMenu } from './toolmenu.js';
 import { RowSelection } from './listselect.js';
@@ -2266,6 +2266,7 @@ function pushObjectFlags() {
   if (state.blockOff.size) model.objects.forEach((o, id) => { if (o.k === 'inst' && state.blockOff.has(o.idef)) objFlags[id] |= 1; });
   for (const id of state.sel.ids) objFlags[id] |= 2;
   renderer.setObjectFlags(objFlags);
+  if (expo.panel) syncExposureChoice(); // Add the selection follows the selection
   schedulePeopleColours();
   redraw();
 }
@@ -3725,14 +3726,17 @@ const pickPoint = (e) => pickAt(e).then((h) => h && h.p);
 const pickDepth = (e, d) => pickPoint(e).then((p) => { if (p && drag === d) d.depth = V3.dot(V3.sub(p, camera.eye), camera.forward); });
 
 // ---------------------------------------------------------------------------------------------
-// Sun exposure (Tools): how often each part of a layer's objects sees the sun over a period. The
+// Sun exposure (Tools): how often each part of some objects sees the sun over a period. The
 // results are drawn on the model until the settings change; nothing is kept.
 
 const expo = {
-  // radius: only the parts of the layer within this many metres (in plan) of centre, the point the
-  // picker last clicked (model units), so that part of a big layer can be tested finely; 0 for all.
+  // radius: only the parts of the surfaces within this many metres (in plan) of centre, a point
+  // picked on the model (model units), so that part of a big area can be tested finely; 0 for all.
   radius: 0, centre: null,
-  panel: false, on: true, layer: -1, flip: false, upOnly: false, summary: null, dateSpan: 'day', timeSpan: 'hours3', step: 10, spacing: 1, auto: true, picking: false,
+  // The surfaces: the objects on the layers chosen, and the objects chosen one by one (sorted ids).
+  // picking: '', or what the model's pickers pick: 'layers', 'objects' or 'centre'. tab: the page shown.
+  layers: [], objects: [], tab: 'select', fresh: false,
+  upOnly: false, summary: null, dateSpan: 'day', timeSpan: 'hours3', step: 10, spacing: 1, auto: true, picking: '',
   // Working state: the surface tested (for surfaceKey), the run going on (runKey, token), the
   // settings of the results shown (doneKey), and of a run stopped or waiting for Update.
   surface: null, surfaceKey: '', runKey: '', doneKey: '', pendingKey: '', stoppedKey: '', token: 0, timer: 0,
@@ -3749,13 +3753,21 @@ const fmtClock = (h) => (h >= 24 ? '24:00' : fmtHour(h)); // the end of the day,
 // The days and hours tested: the chosen spans round the Date and Time widgets' date and time.
 const exposurePeriod = () => ({ days: exposureDays(expo.dateSpan, state.sun.doy, EPW_YEAR), hours: exposureHours(expo.timeSpan, state.sun.hour) });
 
+// Whether any surfaces are chosen, and which objects they are.
+const exposureChosen = () => expo.layers.length + expo.objects.length > 0;
+function exposureWant() {
+  const layers = new Set(expo.layers), objects = new Set(expo.objects);
+  return (o, i) => layers.has(o.ai.layer) || objects.has(i);
+}
+const isSurfaceObject = (o) => o && (o.k === 'mesh' || o.k === 'inst');
+
 // The settings a surface and a run depend on, or null when there is nothing to work out.
 function exposureKeys() {
-  if (!model || expo.layer < 0 || !activeLocation() || (expo.radius && !expo.centre)) return null;
+  if (!model || !exposureChosen() || !activeLocation() || (expo.radius && !expo.centre)) return null;
   const { days, hours } = exposurePeriod();
-  // The surface is the layer's objects. The shadows on it come from every visible object that is
+  // The surface is the chosen objects. The shadows on it come from every visible object that is
   // not too transparent, so they also depend on the materials.
-  const surface = [expo.layer, expo.flip, expo.upOnly, expo.spacing, expo.radius ? `${expo.radius}@${expo.centre}` : 0, modelKey('objects')].join('|');
+  const surface = [`${expo.layers.join(',')}/${expo.objects.join(',')}`, expo.flip, expo.upOnly, expo.spacing, expo.radius ? `${expo.radius}@${expo.centre}` : 0, modelKey('objects')].join('|');
   return { surface, run: [surface, days[0], days.length, hours, expo.step, modelKey('visibility', 'appearance', 'site')].join('|') };
 }
 
@@ -3777,7 +3789,7 @@ async function runExposure() {
     if (token !== expo.token) return;
     const within = expo.radius ? { x: expo.centre[0], y: expo.centre[1], r: expo.radius * u } : null;
     const auto = EXPOSURE_AUTO_SPACINGS.find((a) => a.id === expo.spacing);
-    const surface = exposureSurface(exposureLayerMeshes(model, expo.layer, objectOff), { spacing: auto ? 0 : expo.spacing * u, points: auto?.points, flip: expo.flip, upOnly: expo.upOnly, lift: EXPOSURE_LIFT * u, weldTol: 1e-4 * u, within });
+    const surface = exposureSurface(exposureMeshes(model, exposureWant(), objectOff), { spacing: auto ? 0 : expo.spacing * u, points: auto?.points, flip: expo.flip, upOnly: expo.upOnly, lift: EXPOSURE_LIFT * u, weldTol: 1e-4 * u, within });
     Object.assign(expo, { surface, surfaceKey: k.surface });
     renderer.setExposurePoints(surface.error ? null : surface);
   }
@@ -3793,9 +3805,9 @@ async function runExposure() {
     expo.shown = false;
     expo.summary = null;
     done(surface.error === 'tooMany' ? 'Too many points to test at this spacing: try a wider one.'
-      : surface.error === 'noneUp' ? 'None of the layer’s surfaces face within 45° of straight up.'
-      : surface.error === 'outside' ? `None of the layer’s surfaces shown are within ${fmtMetres(expo.radius)} of the picked point.`
-      : surface.error ? 'The layer has no surfaces to analyse that are shown.' : `The sun is down at all ${times.length.toLocaleString()} times.`);
+      : surface.error === 'noneUp' ? 'None of the surfaces chosen face within 45° of straight up.'
+      : surface.error === 'outside' ? `None of the surfaces chosen and shown are within ${fmtMetres(expo.radius)} of the picked point.`
+      : surface.error ? 'None of the surfaces chosen are shown.' : `The sun is down at all ${times.length.toLocaleString()} times.`);
     return;
   }
   Object.assign(expo, { status: 'Calculating…', progress: 0 });
@@ -3807,6 +3819,7 @@ async function runExposure() {
   for (let i = 0; i < lit.length; i++) values[i] = (lit[i] * 100) / all;
   renderer.setExposureMap(surface, values, ColourScales.ramp(ColourScales.preferred('sunExposure')));
   expo.shown = true;
+  expo.fresh = expo.tab !== 'results';
   const sum = exposureSummary(surface, values), u2 = model.metresPerUnit ** 2;
   expo.summary = { area: sum.area * u2, exposed: sum.exposed * u2 };
   const n = surface.pos.length / 3, secs = (performance.now() - t0) / 1000;
@@ -3825,7 +3838,7 @@ function stopExposure() {
 function resetExposure() {
   clearTimeout(expo.timer);
   expo.token++;
-  Object.assign(expo, { layer: -1, centre: null, summary: null, surface: null, surfaceKey: '', runKey: '', doneKey: '', pendingKey: '', stoppedKey: '', progress: null, status: '', shown: false, stale: false });
+  Object.assign(expo, { layers: [], objects: [], fresh: false, centre: null, summary: null, surface: null, surfaceKey: '', runKey: '', doneKey: '', pendingKey: '', stoppedKey: '', progress: null, status: '', shown: false, stale: false });
   setExposurePicking(false);
   renderer.setExposurePoints(null);
   renderer.setExposureMap(null);
@@ -3836,22 +3849,27 @@ function resetExposure() {
 // many objects each.
 function exposureLayerCounts() {
   const n = new Map();
-  for (const o of model ? model.objects : []) if (o.k === 'mesh' || o.k === 'inst') n.set(o.ai.layer, (n.get(o.ai.layer) || 0) + 1);
+  for (const o of model ? model.objects : []) if (isSurfaceObject(o)) n.set(o.ai.layer, (n.get(o.ai.layer) || 0) + 1);
   return n;
 }
 
-function setExposureLayer(layer) {
-  expo.layer = layer;
-  if (layer >= 0) {
-    // The finest spacing that keeps the points to a quick run, to start with.
-    // Within a radius, about the area of its circle at most (as for flat ground).
-    const u = model.metresPerUnit, all = exposureLayerMeshes(model, layer, objectOff).reduce((s, list) => s + Meshes.area(Meshes.join(list)), 0) * u * u;
-    const area = expo.radius && expo.centre ? Math.min(all, Math.PI * expo.radius ** 2) : all;
-    expo.spacing = EXPOSURE_SPACINGS.find((s) => exposurePointEstimate(area, s) <= 200000) || EXPOSURE_SPACINGS[EXPOSURE_SPACINGS.length - 1];
+// Choose the surfaces: { layers, objects }, either or both, as lists. A new choice starts at the
+// finest spacing that keeps the points to a quick run, unless Coarse, Medium or Fine is chosen.
+function setExposureChoice({ layers = expo.layers, objects = expo.objects }) {
+  const sorted = (a) => [...new Set(a)].sort((x, y) => x - y);
+  expo.layers = sorted(layers);
+  expo.objects = sorted(objects).filter((i) => isSurfaceObject(model?.objects[i]));
+  if (exposureChosen()) {
+    if (typeof expo.spacing === 'number') {
+      // Within a radius, about the area of its circle at most (as for flat ground).
+      const u = model.metresPerUnit, all = exposureMeshes(model, exposureWant(), objectOff).reduce((s, list) => s + Meshes.area(Meshes.join(list)), 0) * u * u;
+      const area = expo.radius && expo.centre ? Math.min(all, Math.PI * expo.radius ** 2) : all;
+      expo.spacing = EXPOSURE_SPACINGS.find((s) => exposurePointEstimate(area, s) <= 200000) || EXPOSURE_SPACINGS[EXPOSURE_SPACINGS.length - 1];
+    }
   } else {
     renderer.setExposureMap(null);
-    expo.shown = false;
-    expo.summary = null;
+    renderer.setExposurePoints(null);
+    Object.assign(expo, { shown: false, summary: null, fresh: false });
   }
   expo.status = '';
   syncExposurePanel();
@@ -3859,25 +3877,55 @@ function setExposureLayer(layer) {
   redraw();
 }
 
-function setExposurePicking(on) {
-  if (on) measureTool?.cancel();
-  expo.picking = on && !!model;
-  canvas.classList.toggle('picking', expo.picking);
-  $('exposurePick').setAttribute('aria-pressed', String(expo.picking));
+const toggled = (list, v) => (list.includes(v) ? list.filter((x) => x !== v) : [...list, v]);
+
+// mode: 'layers' or 'objects' (each click adds or removes one, until Esc or the button again),
+// 'centre' (one click), or '' / false to stop.
+function setExposurePicking(mode) {
+  if (mode) measureTool?.cancel();
+  expo.picking = model && mode ? mode : '';
+  canvas.classList.toggle('picking', !!expo.picking);
+  for (const b of document.querySelectorAll('#exposurePanel [data-pick]')) b.setAttribute('aria-pressed', String(b.dataset.pick === expo.picking));
   if (expo.picking && hoverAt) showWalkMarker(hoverAt);
   if (!pickingSpot() && state.walkMarker) { placing.next = null; state.walkMarker = null; redraw(); }
 }
 
-// The picker's click on the model: the layer of the object under it, and the centre for Within.
-function pickExposureLayer(e) {
-  setExposurePicking(false);
+// A picker's click on the model: the object under it, or its layer, in or out of the choice; or
+// the centre for Within. The first object picked also places the centre, if there is none yet.
+function pickExposure(e) {
+  const mode = expo.picking;
+  if (mode === 'centre') setExposurePicking(false);
   pickAt(e).then((h) => {
-    if (h?.id == null || !model.objects[h.id]) return;
-    const layer = model.objects[h.id].ai.layer;
-    expo.centre = h.p;
-    if (layer === expo.layer) setExposure({}); // the same layer keeps its spacing
-    else setExposureLayer(layer);
+    if (!h?.p) return;
+    if (mode === 'centre') { setExposure({ centre: h.p }); return; }
+    const o = model.objects[h.id];
+    if (!isSurfaceObject(o)) return;
+    if (!expo.centre) expo.centre = h.p;
+    const flash = mode === 'layers' ? `l${o.ai.layer}` : `o${h.id}`;
+    if (mode === 'layers') setExposureChoice({ layers: toggled(expo.layers, o.ai.layer) });
+    else setExposureChoice({ objects: toggled(expo.objects, h.id) });
+    flashExposureRow(flash);
   });
+}
+
+// Show the row just added (or the list where it was) in its list.
+function flashExposureRow(key) {
+  const row = document.querySelector(`#exposurePanel [data-key="${key}"]`);
+  if (!row) return;
+  row.scrollIntoView({ block: 'nearest' });
+  row.classList.remove('flash');
+  void row.offsetWidth;
+  row.classList.add('flash');
+}
+
+// The objects selected in the model that hold surfaces.
+const selectedSurfaces = () => (model ? state.sel.ids.filter((i) => isSurfaceObject(model.objects[i])) : []);
+
+function setExposureTab(tab) {
+  expo.tab = tab;
+  if (tab === 'results') expo.fresh = false;
+  if (tab !== 'select' && expo.picking && expo.picking !== 'centre') setExposurePicking(false);
+  syncExposurePanel();
 }
 
 function setExposure(changes) {
@@ -3891,6 +3939,8 @@ function toggleExposurePanel() {
   expo.panel = !expo.panel;
   $('exposurePanel').hidden = !expo.panel;
   if (!expo.panel) setExposurePicking(false);
+  // Opened with nothing chosen, it starts at the choosing.
+  if (expo.panel && !exposureChosen()) expo.tab = 'select';
   toolsList?.setOpen('exposure', expo.panel);
   syncExposurePanel();
 }
@@ -3902,6 +3952,31 @@ function syncExposureProgress() {
   if (going) $('exposureBar').style.width = `${(expo.progress * 100).toFixed(1)}%`;
 }
 
+// The Select tab's lists: every layer with surfaces, ticked if chosen, and the objects chosen.
+function syncExposureChoice() {
+  if (!exposureBound || !expo.panel) return;
+  const counts = exposureLayerCounts(), chosen = new Set(expo.layers);
+  // (A file written without a layer table still puts its objects on layer 0.)
+  const path = (l) => model.layers[l]?.fullPath ?? `Layer ${l + 1}`;
+  const layers = [...counts.keys()].sort((a, b) => path(a).localeCompare(path(b)));
+  const lhtml = layers.map((l) => { const p = escapeHtml(path(l)); return `<label class="expo-row" data-key="l${l}" title="${p}"><input type="checkbox" value="${l}"${chosen.has(l) ? ' checked' : ''}><span class="name">${p}</span><span class="count">${counts.get(l).toLocaleString()}</span></label>`; }).join('');
+  const list = $('exposureLayers');
+  if (list.dataset.html !== lhtml) { list.innerHTML = lhtml; list.dataset.html = lhtml; }
+  const ohtml = expo.objects.map((i) => {
+    const o = model.objects[i], name = escapeHtml(o.name || o.block || o.type || (o.k === 'inst' ? 'Block' : 'Object')), layer = escapeHtml(path(o.ai.layer));
+    return `<div class="expo-row" data-key="o${i}" title="${name} on ${layer}${chosen.has(o.ai.layer) ? ' (its layer is ticked too)' : ''}"><span class="name">${name}</span><span class="count">${layer}</span><button class="x" data-remove="${i}" aria-label="Take ${name} out" title="Take it out">×</button></div>`;
+  }).join('');
+  const objs = $('exposureObjects');
+  if (objs.dataset.html !== ohtml) { objs.innerHTML = ohtml; objs.dataset.html = ohtml; }
+  const n = (k, one, many) => (k ? `${k.toLocaleString()} ${k === 1 ? one : many}` : '');
+  $('exposureLayersOut').textContent = n(expo.layers.length, 'ticked', 'ticked');
+  $('exposureObjectsOut').textContent = n(expo.objects.length, 'added', 'added');
+  const sel = selectedSurfaces().filter((i) => !expo.objects.includes(i)).length;
+  $('exposureAddSel').disabled = !sel;
+  $('exposureAddSel').textContent = sel ? `Add the selection (${sel.toLocaleString()})` : 'Add the selection';
+  $('exposureClear').disabled = !exposureChosen();
+}
+
 function syncExposurePanel() {
   if (!exposureBound) return;
   if (!expo.panel) return;
@@ -3909,13 +3984,14 @@ function syncExposurePanel() {
   $('exposureRead').hidden = located;
   if (!located) $('exposureRead').innerHTML = 'No location is set, so the sun’s position is not known. <button class="link">Set location…</button>';
   $('exposureOn').checked = expo.on;
-  const counts = exposureLayerCounts(), sel = $('exposureLayer');
-  const options = [['-1', counts.size ? 'Choose a layer…' : 'No layers with surfaces']].concat([...counts.keys()]
-    .sort((a, b) => model.layers[a].fullPath.localeCompare(model.layers[b].fullPath))
-    .map((l) => [String(l), `${model.layers[l].fullPath} (${counts.get(l).toLocaleString()})`]));
-  const html = options.map(([v, t]) => `<option value="${v}">${escapeHtml(t)}</option>`).join('');
-  if (sel.dataset.html !== html) { sel.innerHTML = html; sel.dataset.html = html; }
-  sel.value = String(expo.layer);
+  for (const t of document.querySelectorAll('#exposurePanel [role="tab"]')) {
+    const on = t.dataset.tab === expo.tab;
+    t.setAttribute('aria-selected', String(on));
+    t.tabIndex = on ? 0 : -1;
+    t.classList.toggle('new', t.dataset.tab === 'results' && expo.fresh && expo.shown && !on);
+  }
+  for (const p of document.querySelectorAll('#exposurePanel .tab-page')) p.hidden = p.dataset.page !== expo.tab;
+  syncExposureChoice();
   $('exposureFlip').checked = expo.flip;
   $('exposureUp').checked = expo.upOnly;
   const { days, hours } = exposurePeriod();
@@ -3927,16 +4003,18 @@ function syncExposurePanel() {
   $('exposureSpacing').value = String(expo.spacing);
   $('exposureRadius').value = String(expo.radius);
   $('exposureAuto').checked = expo.auto;
-  const going = expo.progress != null, ready = located && expo.layer >= 0 && expo.on;
+  const going = expo.progress != null, ready = located && exposureChosen() && expo.on;
   syncExposureProgress();
-  const status = !ready ? (expo.layer < 0 ? 'Choose the layer to analyse, or pick it from the model.' : located && !expo.on ? 'Results are hidden.' : '')
-    : expo.radius && !expo.centre ? `Pick a point on the model with the picker: the surfaces within ${fmtMetres(expo.radius)} of it are analysed.`
+  const status = !ready ? (!exposureChosen() ? (expo.tab === 'select' ? 'Choose the layers or objects to analyse.' : 'Choose the layers or objects to analyse, on Select.') : located && !expo.on ? 'Results are hidden.' : '')
+    : expo.radius && !expo.centre ? `Pick the centre for Within on the model: the surfaces within ${fmtMetres(expo.radius)} of it are analysed.`
     : expo.stale && !going ? (expo.status === 'Stopped.' ? `Stopped. ${expo.auto ? 'Change a setting, or untick and tick Update automatically' : 'Tick Update automatically'} to calculate.`
       : `${expo.shown ? 'Settings changed since these results. ' : ''}Tick Update automatically to calculate.`) : expo.status;
   $('exposureStatus').textContent = status;
   const m2 = (a) => `${Math.round(a).toLocaleString()} m²`, pc = (a) => `${Math.round((a / sum.area) * 100)}%`, sum = expo.summary;
   const stats = expo.shown && expo.on && sum && sum.area > 0;
   $('exposureStats').hidden = !stats;
+  $('exposureNone').hidden = expo.shown && expo.on;
+  $('exposureNone').textContent = !expo.on ? 'Results are hidden: turn them on with the switch.' : exposureChosen() ? 'No results yet.' : 'No results yet: choose the surfaces on Select.';
   if (stats) setHtml($('exposureStats'), `<dl class="wx exposure-stats"><dt>Area analysed</dt><dd><b>${m2(sum.area)}</b></dd>
     <dt>In sun, on average</dt><dd><b>${m2(sum.exposed)}</b> (${pc(sum.exposed)})</dd>
     <dt>Shaded, on average</dt><dd><b>${m2(sum.area - sum.exposed)}</b> (${pc(sum.area - sum.exposed)})</dd></dl>`);
@@ -3945,7 +4023,7 @@ function syncExposurePanel() {
 }
 
 // The meshes the wind meets: those of every object shown, blocks included, leaving out vegetation
-// (porous, which the solver does not model yet). [{ pos, idx, xf }] as for exposureLayerMeshes.
+// (porous, which the solver does not model yet). [{ pos, idx, xf }] as for exposureMeshes.
 function windMeshes() {
   const out = [], veg = (l) => layerSpecialId(l) === MAT_VEGETATION, shown = (l) => layerEffective(l) && !veg(l);
   const walk = (defId, xf, depth, active) => {
@@ -4004,11 +4082,12 @@ var measureTool = createMeasureTool({ // var: as windTool
 
 
 function showExposureHelp() {
-  Dialog.open({ title: 'Sun exposure', html: true, width: 440, body: `<p>How often each part of a layer’s objects can see the sun over a period, ignoring cloud: the share of the times tested, while the sun is up, that the sun reaches it.</p>
-    <p><b>Surfaces:</b> choose the layer, or press the picker and click an object on it. Each object is tested on the side facing most nearly up; <b>Flip sides</b> tests the other side instead. <b>Ground/roof only</b> keeps just the parts facing within 45° of straight up, leaving out walls and the like.</p>
+  Dialog.open({ title: 'Sun exposure', html: true, width: 440, body: `<p>How often each part of some surfaces can see the sun over a period, ignoring cloud: the share of the times tested, while the sun is up, that the sun reaches it.</p>
+    <p>The widget has three tabs. <b>Select</b>: the surfaces to analyse. <b>Analyse</b>: the period, and how finely to test it. <b>Results</b>: the areas in sun and shade, and the colours. A dot on Results shows new results there.</p>
+    <p><b>Select:</b> tick one or more layers, and add objects one by one: press a picker (the pencil by Layers or Objects) and click objects on the model to add them or their layers, or take them out again; Esc or the button again stops. <b>Add the selection</b> adds the objects selected in the model. All the objects on the layers ticked are analysed, with the objects added. Each object is tested on the side facing most nearly up; <b>Flip sides</b> tests the other side instead. <b>Ground/roof only</b> keeps just the parts facing within 45° of straight up, leaving out walls and the like.</p>
     <p>Under the results: the area analysed, and how much of it is in sun and shaded on average over the period.</p>
     <p><b>Date span</b> and <b>Time span</b> are periods round the date and time in the Date and Time widgets, shown beside each, both ends included: 1 week is three days either side, 1 hour half an hour either side. Every day in the dates is tested at the times, every <b>Interval</b>. Change the Date widget and the results follow it.</p>
-    <p><b>Within</b> limits the surfaces to those within a distance (in plan) of the point last clicked with the picker, so part of a big layer, such as the ground of a whole masterplan, can be tested at a fine spacing. Pick again to move it.</p>
+    <p><b>Within</b> limits the surfaces to those within a distance (in plan) of a point on the model, so part of a big area, such as the ground of a whole masterplan, can be tested at a fine spacing. Its target button picks the point; until then, it is where the first object was picked.</p>
     <p><b>Grid spacing</b> is the most distance between the points tested on the surfaces: closer gives a finer result and takes longer. The colours blend between the points. <b>Coarse</b>, <b>Medium</b> and <b>Fine</b> work out a spacing from the area tested, for about 10,000, 100,000 or 1,000,000 points; the spacing used is shown when the results are ready. Surfaces already more detailed than the spacing keep their own points, so the count can come out higher.</p>
     <p>What shades the surfaces is what is shown: hide a layer or an object, and the results update without it. Times are the location’s clock time, as in the Time widget.</p>
     <p>With <b>Update automatically</b> off, the results stay as they are while you change the settings, which keeps long periods quick to set up. Tick it again to calculate.</p>
@@ -4038,8 +4117,30 @@ function bindExposurePanel() {
     if (!e.target.checked) stopExposure();
     setExposure({ on: e.target.checked });
   });
-  $('exposureLayer').addEventListener('change', (e) => setExposureLayer(+e.target.value));
-  $('exposurePick').addEventListener('click', () => setExposurePicking(!expo.picking));
+  for (const b of document.querySelectorAll('#exposurePanel [data-pick]')) b.addEventListener('click', () => setExposurePicking(expo.picking === b.dataset.pick ? '' : b.dataset.pick));
+  $('exposureLayers').addEventListener('change', (e) => {
+    const l = +e.target.value;
+    setExposureChoice({ layers: e.target.checked ? [...expo.layers, l] : expo.layers.filter((x) => x !== l) });
+  });
+  $('exposureObjects').addEventListener('click', (e) => {
+    const x = e.target.closest('[data-remove]');
+    if (x) setExposureChoice({ objects: expo.objects.filter((i) => i !== +x.dataset.remove) });
+  });
+  $('exposureAddSel').addEventListener('click', () => setExposureChoice({ objects: [...expo.objects, ...selectedSurfaces()] }));
+  $('exposureClear').addEventListener('click', () => setExposureChoice({ layers: [], objects: [] }));
+  // The tabs: a click, or the arrow keys, Home and End once one has focus.
+  const tabs = [...document.querySelectorAll('#exposurePanel [role="tab"]')];
+  for (const t of tabs) {
+    t.addEventListener('click', () => setExposureTab(t.dataset.tab));
+    t.addEventListener('keydown', (e) => {
+      const i = tabs.indexOf(t), n = tabs.length;
+      const j = e.key === 'ArrowRight' ? (i + 1) % n : e.key === 'ArrowLeft' ? (i + n - 1) % n : e.key === 'Home' ? 0 : e.key === 'End' ? n - 1 : -1;
+      if (j < 0) return;
+      e.preventDefault();
+      setExposureTab(tabs[j].dataset.tab);
+      tabs[j].focus();
+    });
+  }
   $('exposureFlip').addEventListener('change', (e) => setExposure({ flip: e.target.checked }));
   $('exposureUp').addEventListener('change', (e) => setExposure({ upOnly: e.target.checked }));
   const options = (spans) => spans.map((sp) => `<option value="${sp.id}">${escapeHtml(sp.label)}</option>`).join('');
@@ -4052,7 +4153,7 @@ function bindExposurePanel() {
     + EXPOSURE_SPACINGS.map((m) => `<option value="${m}">${fmtMetres(m)}</option>`).join('');
   $('exposureStep').addEventListener('change', (e) => setExposure({ step: +e.target.value }));
   $('exposureSpacing').addEventListener('change', (e) => setExposure({ spacing: EXPOSURE_AUTO_SPACINGS.some((a) => a.id === e.target.value) ? e.target.value : +e.target.value }));
-  $('exposureRadius').innerHTML = EXPOSURE_RADII.map((m) => `<option value="${m}">${m ? fmtMetres(m) : 'Whole layer'}</option>`).join('');
+  $('exposureRadius').innerHTML = EXPOSURE_RADII.map((m) => `<option value="${m}">${m ? fmtMetres(m) : 'Anywhere'}</option>`).join('');
   $('exposureRadius').addEventListener('change', (e) => setExposure({ radius: +e.target.value }));
   // Ticking it again also restarts a stopped run.
   $('exposureAuto').addEventListener('change', (e) => setExposure({ auto: e.target.checked, ...(e.target.checked ? { stoppedKey: '' } : {}) }));
@@ -4155,7 +4256,7 @@ function bindPointer() {
     if (pointers.size === 0 && drag?.mode === 'person') endPersonDrag(drag);
     else if (pointers.size === 0 && drag && !drag.moved && drag.mode !== 'pinch' && (drag.button === 0 || e.pointerType === 'touch') && e.type === 'pointerup') {
       if (choosingStart()) startWalkAt(e);
-      else if (expo.picking) pickExposureLayer(e);
+      else if (expo.picking) pickExposure(e);
       else if (state.person.placing) placePersonAt(e);
       else if (measureTool.state.picking) measureTool.clickAt(e);
       else if (walker.active && !walker.pending && personAt(e) != null) selectPerson(personAt(e));

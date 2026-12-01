@@ -87,10 +87,11 @@ export function exposureSunDirs(times, loc) {
   return dirs;
 }
 
-// The meshes of a layer's objects: [{ pos, idx, xf }], one list for each object (a block
-// instance's geometry is all on its layer here). skip(i): leave out object i. Hatches are left out
-// while they are not shown (model.showHatches false).
-export function exposureLayerMeshes(model, layer, skip) {
+// The meshes of the objects wanted: [{ pos, idx, xf }], one list for each object (a block
+// instance's geometry all goes with it). want(o, i): whether object i is wanted, such as for being on
+// a chosen layer; skip(i): leave out object i (hidden). Hatches are left out while they are not shown
+// (model.showHatches false).
+export function exposureMeshes(model, want, skip) {
   const out = [];
   const walk = (defId, xf, list, depth, active) => {
     const def = model.defs.get(defId);
@@ -104,7 +105,7 @@ export function exposureLayerMeshes(model, layer, skip) {
     active.delete(defId);
   };
   model.objects.forEach((o, i) => {
-    if (o.ai.layer !== layer || skip(i) || (o.hatch && model.showHatches === false)) return;
+    if (!want(o, i) || skip(i) || (o.hatch && model.showHatches === false)) return;
     const list = [];
     if (o.k === 'mesh') for (const p of o.parts) list.push({ pos: p.pos, idx: p.idx, xf: o.xf });
     else if (o.k === 'inst') walk(o.idef, o.xf, list, 0, new Set());
@@ -119,7 +120,7 @@ const POINTS_PER_SQUARE = 2.6;
 export const exposurePointEstimate = (area, spacing) => (POINTS_PER_SQUARE * area) / (spacing * spacing);
 export const exposureSpacingFor = (area, points) => Math.sqrt((POINTS_PER_SQUARE * area) / points);
 
-// The surface to test: objects (from exposureLayerMeshes) each turned to face up, or down with flip
+// The surface to test: objects (from exposureMeshes) each turned to face up, or down with flip
 // (one facing as much down as up, such as a closed object or a wall, keeps the file's sides, or the
 // others with flip), then joined and cut so that no edge is longer than spacing (or, given points instead, the
 // spacing that gives about that many points on the area tested). upOnly keeps
