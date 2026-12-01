@@ -644,6 +644,13 @@ spacing and seconds) under Analyse.
   marks the results out of date, or recalculates them with Update automatically.
 - Under the results: the area analysed, and how much of it is in sun and shaded on average over
   the period (in m² and %, weighted by area).
+- **Show** (on Results) picks what the colours show. Time in sun always; with a weather file,
+  also irradiance (W/m², the mean over the times tested, night included: all, direct or diffuse)
+  and irradiation (kWh/m², the total over the period; needs a time span longer than one time).
+  Without a weather file the irradiance views are greyed out. Switching views needs no new run.
+  Under the irradiance views: the area, the mean over it (weighted by area) and the highest value.
+  Their scale (magma) runs from 0 to a round number above the highest total, shared by all,
+  direct and diffuse so they compare.
 - **Update automatically** recalculates soon after any change. Off, the results stay as they are
   while the settings change (quicker for long periods), and ticking it again calculates. A run
   can be stopped.
@@ -652,6 +659,16 @@ Each sun position draws the shown model's depth as seen from the sun into a 4096
 4 × 4 of them for a large area, so that a texel is at most 0.25 m, or half the grid spacing if
 less, until 4 × 4 maps cannot cover the area at that), and a compute
 pass tests every point against it, blending the four texels round it.
+
+Irradiance uses a cumulative sky, as Radiance's gendaymtx and Ladybug do: Tregenza's 145-patch
+sky dome, with the radiation from each patch summed over the period from the weather file. Each
+time's direct normal radiation goes to the patch the sun is in; the diffuse horizontal radiation is
+spread over the dome as an even (isotropic) sky, scaled so that a level surface with the whole sky
+in view gets all of it. A second run then draws the depth map from each patch (as for the sun) and
+adds to each point the patch's direct and diffuse radiation times how much of the patch it sees
+and the cosine of the angle to it. So a long period costs no more than a short one for this part.
+Not yet modelled: light reflected from the ground and other surfaces, and the sky's brighter
+regions (round the sun and the horizon, as the Perez sky has them).
 
 ## Wind (CFD-lite)
 

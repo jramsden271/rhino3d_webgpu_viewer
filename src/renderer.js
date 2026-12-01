@@ -1049,17 +1049,20 @@ const SHADOW_SHADER = /* wgsl */ `
 // Sun exposure (exposure.js): for one view from the sun (a depth map drawn with SHADOW_SHADER),
 // adds to each point how much it sees the sun, in sixteenths: the share of the four texels round it
 // that see the sun, blended by where it falls between them. A point facing away from the sun, or
-// outside the part of the map that is its tile, gets nothing.
+// outside the part of the map that is its tile, gets nothing. For irradiance (a view from a patch of
+// the sky dome), it also adds weights w.xy (direct and diffuse) times how much it sees the patch and
+// the cosine of the angle to it.
 const EXPOSURE_SIZE = 4096, EXPOSURE_MARGIN = 4; // texels round a tile, so the four stay on the map
 export const EXPOSURE_FULL = 16; // what one view adds to a point in full sun
 const EXPOSURE_SHADER = /* wgsl */ `
-struct ExposureUniform { m: mat4x4f, sun: vec4f, p: vec4f };  // p: texel size (model units), depth bias, points, margin (uv)
+struct ExposureUniform { m: mat4x4f, sun: vec4f, p: vec4f, w: vec4f };  // p: texel size (model units), depth bias, points, margin (uv); w.xy: weights
 @group(0) @binding(0) var<uniform> E: ExposureUniform;
 @group(0) @binding(1) var<storage, read> pts: array<vec4f>;
 @group(0) @binding(2) var<storage, read> nrm: array<vec4f>;
 @group(0) @binding(3) var<storage, read_write> lit: array<u32>;
 @group(0) @binding(4) var depthMap: texture_depth_2d;
 @group(0) @binding(5) var cmp: sampler_comparison;
+@group(0) @binding(6) var<storage, read_write> acc: array<vec2f>;
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
   let i = g.x;
   if (i >= u32(E.p.z)) { return; }
@@ -1071,7 +1074,9 @@ struct ExposureUniform { m: mat4x4f, sun: vec4f, p: vec4f };  // p: texel size (
   let s = E.m * vec4f(p, 1.0);
   let uv = vec2f(s.x * 0.5 + 0.5, 0.5 - s.y * 0.5);
   if (any(uv < vec2f(E.p.w)) || any(uv >= vec2f(1.0 - E.p.w))) { return; }
-  lit[i] += u32(round(textureSampleCompareLevel(depthMap, cmp, uv, s.z + E.p.y) * ${EXPOSURE_FULL}.0));
+  let v = textureSampleCompareLevel(depthMap, cmp, uv, s.z + E.p.y);
+  lit[i] += u32(round(v * ${EXPOSURE_FULL}.0));
+  if (any(E.w.xy != vec2f(0.0))) { acc[i] += v * c * E.w.xy; }
 }
 `;
 
@@ -2068,7 +2073,7 @@ export class Renderer {
     };
   }
 
-  freeSunPoints(X) { if (X) for (const k of ['pts', 'nrm', 'lit', 'read']) X[k].destroy(); }
+  freeSunPoints(X) { if (X) for (const k of ['pts', 'nrm', 'lit', 'read', 'acc', 'readAcc']) X[k].destroy(); }
 
   // How much each of a set of points sees the sun (towards sun, model space): pts { pos, nrm } as
   // skyview.js's surroundingPoints gives them, kept on the GPU while the same object is passed.
@@ -2106,11 +2111,14 @@ export class Renderer {
     for (let i = 0; i < pos.length; i++) { const k = i % 3; lo[k] = Math.min(lo[k], pos[i]); hi[k] = Math.max(hi[k], pos[i]); }
     const X = { n, lo, hi, pts: vec4s(pos), nrm: vec4s(normals),
       lit: dev.createBuffer({ size: Math.max(4, n * 4), usage: U.STORAGE | U.COPY_SRC | U.COPY_DST }),
-      read: dev.createBuffer({ size: Math.max(4, n * 4), usage: U.MAP_READ | U.COPY_DST }) };
+      read: dev.createBuffer({ size: Math.max(4, n * 4), usage: U.MAP_READ | U.COPY_DST }),
+      acc: dev.createBuffer({ size: Math.max(8, n * 8), usage: U.STORAGE | U.COPY_SRC | U.COPY_DST }),
+      readAcc: dev.createBuffer({ size: Math.max(8, n * 8), usage: U.MAP_READ | U.COPY_DST }) };
     X.bg = dev.createBindGroup({ layout: this.exposurePipe.getBindGroupLayout(0), entries: [
       { binding: 0, resource: { buffer: T.uni } }, { binding: 1, resource: { buffer: X.pts } },
       { binding: 2, resource: { buffer: X.nrm } }, { binding: 3, resource: { buffer: X.lit } },
-      { binding: 4, resource: T.depth.createView() }, { binding: 5, resource: this.exposureCmp }] });
+      { binding: 4, resource: T.depth.createView() }, { binding: 5, resource: this.exposureCmp },
+      { binding: 6, resource: { buffer: X.acc } }] });
     return X;
   }
 
@@ -2118,15 +2126,17 @@ export class Renderer {
   // directions dirs (model space, towards the sun). texel: the size of a depth map texel to aim for
   // (model units): an area too big for 4 x 4 maps of it gets coarser ones. Resolves to how much
   // each point saw the sun, summed over dirs (Uint32Array; EXPOSURE_FULL for each view in full
-  // sun), or null if stop() turned true. progress(f) is told how far it has got.
-  async exposureRun({ dirs, texel, stop, progress }) {
+  // sun), or null if stop() turned true. progress(f) is told how far it has got. With weights
+  // ([direct, diffuse] for each of dirs), resolves to { lit, acc }: acc (Float32Array, two per
+  // point) the weights summed, each times how much the point saw that way and the cosine to it.
+  async exposureRun({ dirs, weights, texel, stop, progress }) {
     const X = this.exposure;
     if (!X) return null;
-    return this.sunTestRun(this.exposureTest, X, { dirs, texel, progress, stop: () => stop() || this.exposure !== X });
+    return this.sunTestRun(this.exposureTest, X, { dirs, weights, texel, progress, stop: () => stop() || this.exposure !== X });
   }
 
   // Tests points X (makeSunPoints) with sun test T (makeSunTest), as exposureRun does.
-  async sunTestRun(T, X, { dirs, texel, stop, progress }) {
+  async sunTestRun(T, X, { dirs, weights = null, texel, stop, progress }) {
     const dev = this.device;
     if (!X.n) return new Uint32Array(0);
     const size = T.depth.width, inner = size - 2 * EXPOSURE_MARGIN;
@@ -2139,6 +2149,7 @@ export class Renderer {
     for (let c = 0; c < 8; c++) corners.push([c & 1 ? X.hi[0] : X.lo[0], c & 2 ? X.hi[1] : X.lo[1], c & 4 ? X.hi[2] : X.lo[2]]);
     const clear = dev.createCommandEncoder();
     clear.clearBuffer(X.lit);
+    clear.clearBuffer(X.acc);
     dev.queue.submit([clear.finish()]);
     let last = performance.now();
     for (let di = 0; di < dirs.length; di++) {
@@ -2159,8 +2170,9 @@ export class Renderer {
         m[1] = ly[0] / r; m[5] = ly[1] / r; m[9] = ly[2] / r; m[13] = -cy / r;
         m[2] = L[0] / range; m[6] = L[1] / range; m[10] = L[2] / range; m[14] = -sMin / range;
         m[15] = 1;
-        const uni = new Float32Array(24);
+        const uni = new Float32Array(28), w = weights?.[di];
         uni.set(m); uni.set([L[0], L[1], L[2], 0], 16); uni.set([t, (1.5 * t) / range, X.n, EXPOSURE_MARGIN / size], 20);
+        if (w) uni.set([w[0], w[1], 0, 0], 24);
         dev.queue.writeBuffer(T.shadowBuf, 0, m);
         dev.queue.writeBuffer(T.uni, 0, uni);
         if (T.shadowBG?.flags !== this.objFlagsBuf) {
@@ -2199,11 +2211,16 @@ export class Renderer {
     }
     const enc = dev.createCommandEncoder();
     enc.copyBufferToBuffer(X.lit, 0, X.read, 0, X.n * 4);
+    if (weights) enc.copyBufferToBuffer(X.acc, 0, X.readAcc, 0, X.n * 8);
     dev.queue.submit([enc.finish()]);
     await X.read.mapAsync(GPUMapMode.READ);
     const out = new Uint32Array(X.read.getMappedRange()).slice();
     X.read.unmap();
-    return stop() ? null : out;
+    if (!weights) return stop() ? null : out;
+    await X.readAcc.mapAsync(GPUMapMode.READ);
+    const acc = new Float32Array(X.readAcc.getMappedRange()).slice();
+    X.readAcc.unmap();
+    return stop() ? null : { lit: out, acc };
   }
 
   // Result lines to draw: { verts, col, idx } from streamlineVertices, or null for none. Each frame's
