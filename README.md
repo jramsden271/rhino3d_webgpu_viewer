@@ -656,8 +656,8 @@ spacing and seconds) under Analyse.
 - **Under the cursor**: holding the mouse over the surfaces analysed shows a card with every value
   the last run worked out at the nearest point (time in sun, and with irradiance all, direct,
   diffuse and irradiation), the one Show picks in bold with its colour. The card is shared with the
-  other results under the cursor (Wind (CFD-lite), CFD maps), one section each, and stays out of the
-  way while the view is moved, something is being picked, or walking or driving.
+  other results under the cursor (Wind (CFD-lite), CFD maps), one section each. It shows walking and
+  driving too, and stays out of the way while the view is dragged or something is being picked.
 - **Sky** and **Sky dome** (on Analyse) set how irradiance is worked out. Sky: Perez
   (all-weather, the default) or Even (isotropic); see below. Sky dome: 145 patches (Tregenza, the
   default) or 577 (Reinhart). The sun is counted at the centre of the patch it is in, within about
