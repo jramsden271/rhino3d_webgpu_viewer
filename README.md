@@ -616,6 +616,8 @@ spacing and seconds) under Analyse.
   from the model: press it, then click objects to add them (or their layers) or take them out
   again, until Esc or the pencil again. **Add the selection** adds the objects selected in the
   model, and × takes one out. Everything on the layers ticked is analysed, with the objects added.
+  The box above the layers filters them by name (a parent layer's name shows its sub-layers too;
+  Esc clears it), and **Tick all** then ticks every layer shown, or unticks them once all are.
   Each object is tested on the side facing most nearly up (an object facing as much down as
   up, such as a closed solid or a wall, keeps its own sides); **Flip sides** tests the other side.
   **Ground/roof only** keeps just the faces within 45° of straight up (turned up, before any flip),
@@ -651,6 +653,12 @@ spacing and seconds) under Analyse.
   Under the irradiance views: the area, the mean over it (weighted by area) and the highest value.
   Their scale (magma) runs from 0 to a round number above the highest total, shared by all,
   direct and diffuse so they compare.
+- **Sky** and **Sky dome** (on Analyse) set how irradiance is worked out. Sky: Perez
+  (all-weather, the default) or Even (isotropic); see below. Sky dome: 145 patches (Tregenza, the
+  default) or 577 (Reinhart). The sun is counted at the centre of the patch it is in, within about
+  6° of where it is on the coarser dome and 3° on the finer, so the finer one gives sharper shadow
+  edges in the irradiance views, for about three times the sky run's time (about half a second
+  more on Medium).
 - **Update automatically** recalculates soon after any change. Off, the results stay as they are
   while the settings change (quicker for long periods), and ticking it again calculates. A run
   can be stopped.
@@ -660,15 +668,17 @@ Each sun position draws the shown model's depth as seen from the sun into a 4096
 less, until 4 × 4 maps cannot cover the area at that), and a compute
 pass tests every point against it, blending the four texels round it.
 
-Irradiance uses a cumulative sky, as Radiance's gendaymtx and Ladybug do: Tregenza's 145-patch
-sky dome, with the radiation from each patch summed over the period from the weather file. Each
-time's direct normal radiation goes to the patch the sun is in; the diffuse horizontal radiation is
-spread over the dome as an even (isotropic) sky, scaled so that a level surface with the whole sky
-in view gets all of it. A second run then draws the depth map from each patch (as for the sun) and
+Irradiance uses a cumulative sky, as Radiance's gendaymtx and Ladybug do: a sky dome of 145 or 577
+patches, with the radiation from each patch summed over the period from the weather file. Each
+time's direct normal radiation goes to the patch the sun is in. The diffuse horizontal radiation is
+spread over the dome by Perez's all-weather sky (Perez, Seals and Michalsky, 1993, with
+gendaymtx's coefficients): the sky's clearness and brightness, from the direct and diffuse
+radiation and the sun's height, set how much brighter it is round the sun and towards the horizon.
+With the sun down (twilight), or with Even chosen, the diffuse is spread evenly. Either way it is
+scaled so that a level surface with the whole sky in view gets all of it. A second run then draws the depth map from each patch (as for the sun) and
 adds to each point the patch's direct and diffuse radiation times how much of the patch it sees
 and the cosine of the angle to it. So a long period costs no more than a short one for this part.
-Not yet modelled: light reflected from the ground and other surfaces, and the sky's brighter
-regions (round the sun and the horizon, as the Perez sky has them).
+Not yet modelled: light reflected from the ground and other surfaces.
 
 ## Wind (CFD-lite)
 
