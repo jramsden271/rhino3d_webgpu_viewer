@@ -616,6 +616,8 @@ spacing and seconds) under Analyse.
   from the model: press it, then click objects to add them (or their layers) or take them out
   again, until Esc or the pencil again. **Add the selection** adds the objects selected in the
   model, and × takes one out. Everything on the layers ticked is analysed, with the objects added.
+  The box above the layers filters them by name (a parent layer's name shows its sub-layers too;
+  Esc clears it), and **Tick all** then ticks every layer shown, or unticks them once all are.
   Each object is tested on the side facing most nearly up (an object facing as much down as
   up, such as a closed solid or a wall, keeps its own sides); **Flip sides** tests the other side.
   **Ground/roof only** keeps just the faces within 45° of straight up (turned up, before any flip),

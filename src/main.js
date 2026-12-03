@@ -3919,6 +3919,7 @@ function stopExposure() {
 // A new model: nothing chosen, nothing shown.
 function resetExposure() {
   clearTimeout(expo.timer);
+  if (exposureBound) $('exposureLayerFilter').value = '';
   expo.token++;
   Object.assign(expo, { layers: [], objects: [], fresh: false, res: null, shownView: null, centre: null, summary: null, surface: null, surfaceKey: '', runKey: '', doneKey: '', pendingKey: '', stoppedKey: '', progress: null, status: '', shown: false, stale: false });
   setExposurePicking(false);
@@ -4078,6 +4079,19 @@ function syncExposureChoice() {
   const lhtml = layers.map((l) => { const p = escapeHtml(path(l)); return `<label class="expo-row" data-key="l${l}" title="${p}"><input type="checkbox" value="${l}"${chosen.has(l) ? ' checked' : ''}><span class="name">${p}</span><span class="count">${counts.get(l).toLocaleString()}</span></label>`; }).join('');
   const list = $('exposureLayers');
   if (list.dataset.html !== lhtml) { list.innerHTML = lhtml; list.dataset.html = lhtml; }
+  // The filter: only the layers whose full path has it in it. With it, a button ticks every layer
+  // shown (or unticks them, once all are ticked).
+  const q = $('exposureLayerFilter').value.trim().toLowerCase(), shown = [];
+  for (const row of list.children) {
+    row.hidden = !!q && !row.title.toLowerCase().includes(q);
+    if (!row.hidden) shown.push(+row.dataset.key.slice(1));
+  }
+  const all = $('exposureLayersAll'), allTicked = shown.length && shown.every((l) => chosen.has(l));
+  all.hidden = !q || !shown.length;
+  all.textContent = `${allTicked ? 'Untick' : 'Tick'} ${shown.length === 1 ? 'it' : `all ${shown.length}`}`;
+  all.title = allTicked ? 'Untick the layers shown' : 'Tick every layer shown';
+  $('exposureLayersNone').hidden = !q || !!shown.length || !layers.length;
+  $('exposureLayersNone').textContent = `No layers match “${$('exposureLayerFilter').value.trim()}”.`;
   const ohtml = expo.objects.map((i) => {
     const o = model.objects[i], name = escapeHtml(o.name || o.block || o.type || (o.k === 'inst' ? 'Block' : 'Object')), layer = escapeHtml(path(o.ai.layer));
     return `<div class="expo-row" data-key="o${i}" title="${name} on ${layer}${chosen.has(o.ai.layer) ? ' (its layer is ticked too)' : ''}"><span class="name">${name}</span><span class="count">${layer}</span><button class="x" data-remove="${i}" aria-label="Take ${name} out" title="Take it out">×</button></div>`;
@@ -4256,6 +4270,18 @@ function bindExposurePanel() {
   $('exposureLayers').addEventListener('change', (e) => {
     const l = +e.target.value;
     setExposureChoice({ layers: e.target.checked ? [...expo.layers, l] : expo.layers.filter((x) => x !== l) });
+  });
+  $('exposureLayerFilter').addEventListener('input', syncExposureChoice);
+  $('exposureLayerFilter').addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !e.target.value) return;
+    e.stopPropagation();
+    e.target.value = '';
+    syncExposureChoice();
+  });
+  $('exposureLayersAll').addEventListener('click', () => {
+    const shown = [...$('exposureLayers').children].filter((r) => !r.hidden).map((r) => +r.dataset.key.slice(1));
+    const all = shown.every((l) => expo.layers.includes(l));
+    setExposureChoice({ layers: all ? expo.layers.filter((l) => !shown.includes(l)) : [...expo.layers, ...shown] });
   });
   $('exposureObjects').addEventListener('click', (e) => {
     const x = e.target.closest('[data-remove]');
