@@ -319,6 +319,43 @@ viewer gives hard surfaces display priority: water, road and paving show in fron
 and grass in front of ground/terrain. This follows each layer's magic material, even with
 Magic off.
 
+**Energy materials** say what a layer's surfaces are made of, for how they reflect sunlight and
+take up and give off heat: what thermal comfort and analysis will use (nothing uses them yet).
+Each layer has one, set in the same dialog (double-click the layer's row, in any view):
+
+- **Auto** (the default): the layer's magic material's own energy material (below), whether or
+  not magic materials are shown; with no magic material, or one without its own, **Concrete,
+  unfinished**. The dialog says which, and why.
+- Or any of the library's 40 materials, in seven groups: ground and paving, vegetation and
+  water, masonry and concrete, render and stone, metal and glass, roofing, timber.
+
+The dialog shows the material's share of sunlight reflected (and let through, for glass and tree
+canopies), its emissivity and density; the object inspector shows each object's. A choice is
+remembered with the model's other changes, and can be undone.
+
+| Magic material | Energy material |
+| --- | --- |
+| Water | Water |
+| Glass | Glass, clear |
+| Vegetation | Tree canopy, deciduous |
+| Grass | Grass |
+| Road | Asphalt, aged |
+| Paving | Concrete paving |
+| Ground | Soil, dry |
+| Whitewashed concrete | Render, white |
+| Concrete | Concrete, unfinished |
+| Red masonry | Brick, red |
+
+Each material has a conductivity, density and specific heat (how it conducts and stores heat), a
+typical thickness, its solar reflectance (albedo), solar transmittance and thermal emissivity, and a
+kind: vegetation and water stay near the air temperature (they evaporate), glazing lets sunlight
+through. The values are typical ones from published ranges, not those of a product: conductivity,
+density and specific heat from ISO 10456 and CIBSE Guide A; solar reflectance and emissivity from
+Oke's *Boundary Layer Climates* and the Lawrence Berkeley National Laboratory Heat Island Group's
+pavement and roof measurements; metal emissivity from Akbari and Konopacki; tree canopy
+transmittance from measurements of urban trees in summer. `src/energymaterials.js` lists them, with
+each material's sources.
+
 The keyword lists are at the top of `src/materials.js`; edit them to match your own layer
 conventions and rebuild. Independently of the rules, Rendered mode is matte (Rhino gloss
 settings are ignored), uses filmic tone mapping, varies the shade of each building slightly,
@@ -1077,6 +1114,8 @@ of your own, and the last three also need `vendor/`. Behaviour in the browser is
 | `node tools/make-tree-test.js` | Writes `samples/tree-test.3dm`: floating canopies on sloping ground (one at an overhang) and flat tree symbols, for checking magic trees |
 | `node tools/test-wind.js` | Checks the wind grid round a model, the inlet profile, the solid cells and the results map |
 | `node tools/test-skyview.js` | Checks the sky view factors against skies with known answers, the surroundings on level ground, and the fisheye layout |
+| `node tools/test-energy-materials.js` | Checks the energy materials library: values in range, groups, and an energy material for every magic material |
+| `node tools/test-hover.js` | Checks the card of readouts under the cursor |
 | `node tools/make-magic-block.js tree`, or `from <file.3dm> <block> <id> <name>` | Prints an entry for the magic block library in `src/magicblocks.js` |
 | `node tools/test-extract.js <file.3dm>` | Runs the model extraction under Node and prints a summary |
 | `node tools/probe.js <file.3dm>` | Summarises a file's contents and whether Breps have render meshes |
