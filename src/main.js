@@ -2769,6 +2769,7 @@ function syncTimePicker() {
     `<circle class="hub" cx="${c}" cy="${c}" r="3"/><circle class="knob" cx="${kx.toFixed(1)}" cy="${ky.toFixed(1)}" r="17"/>` +
     (knob.dot ? `<circle class="knob-dot" cx="${kx.toFixed(1)}" cy="${ky.toFixed(1)}" r="2.5"/>` : '') + labels;
   dial.setAttribute('aria-label', hourMode ? 'Hour' : 'Minute');
+  dial.setAttribute('title', hourMode ? 'Choose the hour: outer ring 00 to 11, inner ring 12 to 23' : 'Choose the minute, or click the middle to go back to the hour');
   dial.setAttribute('aria-valuetext', hourMode ? $('timePickH').textContent : $('timePickM').textContent);
 }
 
@@ -2782,17 +2783,26 @@ function setClock(mode, v) {
 
 function bindClock() {
   const dial = $('timePickDial');
+  // Where the pointer is on the dial, in its SVG units from the centre.
+  const offset = (e) => {
+    const r = dial.getBoundingClientRect(), s = (2 * CLOCK.c) / r.width;
+    return [(e.clientX - r.left) * s - CLOCK.c, (e.clientY - r.top) * s - CLOCK.c];
+  };
+  // Nearer the centre than this is the hours' inner ring (12 to 23).
+  const innerZone = (CLOCK.outer + CLOCK.inner) / 2;
   // The hour or minute under the pointer: by its angle, and for the hours by the ring it is nearer.
   const valueAt = (e) => {
-    const r = dial.getBoundingClientRect(), s = (2 * CLOCK.c) / r.width;
-    const dx = (e.clientX - r.left) * s - CLOCK.c, dy = (e.clientY - r.top) * s - CLOCK.c;
-    const turn = ((Math.atan2(dx, -dy) / (2 * Math.PI)) + 1) % 1;
+    const [dx, dy] = offset(e), turn = ((Math.atan2(dx, -dy) / (2 * Math.PI)) + 1) % 1;
     if (clockMode === 'm') return Math.round(turn * 60) % 60;
     const k = Math.round(turn * 12) % 12;
-    return Math.hypot(dx, dy) < (CLOCK.outer + CLOCK.inner) / 2 ? k + 12 : k;
+    return Math.hypot(dx, dy) < innerZone ? k + 12 : k;
   };
   let dragging = false;
-  dial.addEventListener('pointerdown', (e) => { dragging = true; dial.setPointerCapture(e.pointerId); setClock(clockMode, valueAt(e)); });
+  dial.addEventListener('pointerdown', (e) => {
+    // Choosing the minutes, a click in the middle (where the hours' inner ring is) goes back to the hour.
+    if (clockMode === 'm' && Math.hypot(...offset(e)) < innerZone) { clockMode = 'h'; syncTimePicker(); return; }
+    dragging = true; dial.setPointerCapture(e.pointerId); setClock(clockMode, valueAt(e));
+  });
   dial.addEventListener('pointermove', (e) => { if (dragging) { const v = valueAt(e), { h, m } = pickedTime(); if (v !== (clockMode === 'h' ? h : m)) setClock(clockMode, v); } });
   const release = () => { if (!dragging) return; dragging = false; if (clockMode === 'h') { clockMode = 'm'; syncTimePicker(); } };
   dial.addEventListener('pointerup', release);
