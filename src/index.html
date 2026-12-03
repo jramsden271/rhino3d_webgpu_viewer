@@ -295,6 +295,8 @@
         </div>
         <label class="field-label exposure-inline"><span>Interval</span><select class="exposure-span" id="exposureStep" title="Time between the times tested"></select></label>
         <label class="field-label exposure-inline"><span>Grid spacing</span><select class="exposure-span" id="exposureSpacing" title="Most distance between the points tested on the surfaces. Closer is finer, and slower. Coarse, Medium and Fine aim for about 10k, 100k and 1M points"></select></label>
+        <label class="field-label exposure-inline"><span>Sky</span><select class="exposure-span" id="exposureSky" title="For irradiance: how the sky's diffuse radiation is spread over it. Perez's all-weather sky is brighter round the sun and towards the horizon, as the weather file says; Even spreads it evenly"></select></label>
+        <label class="field-label exposure-inline"><span>Sky dome</span><select class="exposure-span" id="exposureDome" title="For irradiance: the patches the sky is split into: 145 (Tregenza) or 577 (Reinhart). The sun is counted at the centre of the patch it is in, so the finer dome (577 patches) puts it within about 3° of where it is, not 6°, for sharper shadow edges. About four times slower"></select></label>
         <label class="check" title="Recalculate as soon as anything changes. Off: the results stay as they are; tick it again to bring them up to date"><input type="checkbox" id="exposureAuto"> Update automatically</label>
       </div>
       <div class="tab-page" role="tabpanel" id="exposurePageResults" aria-labelledby="exposureTabResults" data-page="results" hidden>
