@@ -735,6 +735,10 @@ select.exposure-span { flex: 1; min-width: 0; font: inherit; font-size: 12.5px; 
 .expo-within { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .expo-within select.exposure-span { flex: 0 0 8em; }
 .exposure-inline select.exposure-span.expo-view { flex: 1 1 auto; max-width: 15em; white-space: nowrap; }
+.expo-filter { display: flex; gap: 6px; margin-bottom: 4px; }
+.expo-filter input { flex: 1; min-width: 0; font: inherit; font-size: 12.5px; color: var(--text); background: var(--surface-solid); border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; }
+.expo-filter .btn { flex: none; font-size: 12px; padding: 2px 8px; white-space: nowrap; }
+.expo-row[hidden] { display: none; }
 .expo-list { max-height: 140px; overflow-y: auto; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-solid); padding: 2px 0; }
 .expo-list:empty::before { content: attr(data-empty); display: block; padding: 3px 8px; color: var(--muted); font-size: 12px; }
 .expo-row { display: flex; align-items: center; gap: 6px; padding: 2px 4px 2px 8px; font-size: 12.5px; min-height: 22px; }
