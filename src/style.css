@@ -255,6 +255,18 @@ button.swatch:hover, button.swatch:focus-visible { transform: scale(1.25); box-s
 .pop-body .fine .link { font-size: inherit; text-align: left; }
 .field-row select { font: inherit; color: var(--text); background: var(--surface-solid); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
 .field-row input[type="color"] { width: 100%; height: 26px; border: 1px solid var(--border); border-radius: 6px; padding: 1px; background: var(--surface-solid); cursor: pointer; }
+/* A colour that says where it comes from: the swatch and its source, opening the colour picker
+   (the input covers it, unseen); ↺ beside it puts the inherited colour back. */
+.colour-pick { display: flex; align-items: center; gap: 6px; min-width: 0; }
+.colour-btn { position: relative; flex: 1; min-width: 0; display: flex; align-items: center; gap: 8px; height: 26px; padding: 2px 8px 2px 2px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-solid); cursor: pointer; }
+.colour-btn:hover { border-color: var(--muted); }
+.colour-btn:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.colour-btn i { flex: none; width: 26px; height: 100%; border-radius: 4px; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.15); }
+.colour-btn span { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 11.5px; }
+.field-row .colour-btn input[type="color"] { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; border: 0; padding: 0; }
+.colour-pick .icon-btn { flex: none; width: 26px; height: 26px; border: 1px solid var(--border); border-radius: 6px; background: var(--surface-solid); color: var(--text); font-size: 14px; line-height: 1; cursor: pointer; }
+.colour-pick .icon-btn:hover { border-color: var(--muted); }
+.colour-pick .icon-btn[hidden] { display: none; }
 .range { display: flex; align-items: center; gap: 8px; }
 .range input { flex: 1; accent-color: var(--accent); min-width: 0; }
 .range output { width: 34px; text-align: right; font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }

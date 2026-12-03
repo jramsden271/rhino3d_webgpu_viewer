@@ -283,7 +283,7 @@ walls and roofs look less like a CAD model:
   weathering streaks run);
 - a fine grain that shows close up;
 - highlights that break up across a surface instead of shining evenly (visible on layers
-  given some gloss).
+  with a glossy energy material, such as metal).
 
 The variation is worked out in 3D at each point, in metres, so it needs no texture coordinates
 and looks the same scale in any model units. Fine detail fades out as it gets smaller than a
@@ -292,14 +292,17 @@ use the same noise for their larger-scale variation, so it also wraps evenly ove
 embankments.
 
 The **Magic ✨** item in the render mode menu turns magic materials on and off, natural variation
-included. When off, everything renders with its plain material colour. Clay view shows only the
-magic water, and leaves everything else in clay.
+included. When off, the effects go, and so do the colours a layer takes from its magic material
+(its energy material's, below): everything renders with its plain material colour. Energy
+materials are not changed. Clay view shows only the magic water, and leaves everything else in
+clay.
 
-The colour in the dialog is the magic material's **base colour**: vegetation varies around
-it from object to object, and grass, road, paving and ground across the surface. Pick any
-colour (pink for cherry blossom, say) and the variation is kept. For water it is the colour of
-the water body, and for glass the tint (the sky reflection stays). Until you change it, the
-base colour is the magic material's default.
+A magic material is an effect, not a colour: it varies around the layer's colour, the **base
+colour** in the dialog. Vegetation varies around it from object to object, and grass, road,
+paving and ground across the surface. Pick any colour (pink for cherry blossom, say) and the
+variation is kept. For water it is the colour of the water body, and for glass the tint (the sky
+reflection stays). Until you change it, the base colour is that of the magic material's own
+energy material (below), which keeps the colours magic materials have always had.
 
 | Matches (start of a word) | Look |
 | --- | --- |
@@ -330,8 +333,14 @@ Each layer has one, set in the same dialog (double-click the layer's row, in any
   water, masonry and concrete, render and stone, metal and glass, roofing, timber.
 
 The dialog shows the material's share of sunlight reflected (and let through, for glass and tree
-canopies), its emissivity and density; the object inspector shows each object's. A choice is
-remembered with the model's other changes, and can be undone.
+canopies), its emissivity and density; the object inspector shows each object's. An object takes
+the energy material of the layer its material comes from ("By layer", or "By parent" inside a
+block), or, when it has a material of its own, that of its own layer. A choice is remembered with
+the model's other changes, can be undone, and is written into a downloaded copy of the .3dm as
+the layer's `EnergyMaterial` user text, which Auto then follows when the copy is reopened.
+
+An energy material also has a look: a colour, gloss and opacity (only glass is see-through).
+Choosing one gives the layer that look in Rendered view, so a layer of buff brick looks buff.
 
 | Magic material | Energy material |
 | --- | --- |
@@ -357,8 +366,8 @@ transmittance from measurements of urban trees in summer. `src/energymaterials.j
 each material's sources.
 
 The keyword lists are at the top of `src/materials.js`; edit them to match your own layer
-conventions and rebuild. Independently of the rules, Rendered mode is matte (Rhino gloss
-settings are ignored), uses filmic tone mapping, varies the shade of each building slightly,
+conventions and rebuild. Independently of the rules, Rendered mode ignores Rhino's gloss
+settings (gloss comes from energy materials, such as metal and glass), uses filmic tone mapping, varies the shade of each building slightly,
 and fades distant geometry into a light haze. Water ripples animate while you interact and
 pause after 15 seconds idle.
 
@@ -368,13 +377,28 @@ uses: in Shaded (and Clay) view, the layer's **display colour**; in Rendered vie
 **Edit material**, to change that one:
 
 - In Shaded view: the display colour.
-- In Rendered view: the magic material (see above), colour, gloss and transparency.
+- In Rendered view: the magic material and energy material (see above), and the colour.
+
+The colour shows where it comes from. In Rendered view that is the first of:
+
+1. **Set in viewer**: a colour you picked.
+2. **From energy material**: the energy material chosen for the layer.
+3. **From magic material**: with Auto, the magic material's own energy material (Magic on only).
+4. **From the file**: the layer's Rhino render material (its colour, or PBR base colour).
+5. **Default**: no material in the file, the plain off-white model colour. Its energy material is
+   still Concrete, unfinished.
+
+In Shaded view it is the layer's display colour, from the file or set in the viewer. Click the
+colour to pick another; **↺** beside it, shown once you have picked one, puts back the colour
+the layer would otherwise have. A new magic or energy material starts from its own colour, so it
+clears a colour you picked. Transparency comes from a chosen energy material (glass), else the
+magic material (opaque, as its effect draws glass and water), else the Rhino material.
 
 As in Rhino, a layer setting changes only objects whose colour or material source is
 "By layer" (or "By parent" on a block whose instance takes it from the layer). When objects on
 the layer have their own colour or material, the dialog says how many and offers to select
 them, so you can switch them to "By layer" in the object panel. Edited squares get a blue ring;
-*Reset to file* removes the setting (the magic material goes back to Auto).
+*Reset to file* removes the layer's settings (the magic and energy materials go back to Auto).
 
 **Object colours and materials.** The object panel shows a **Colour** source in Shaded view
 (By layer, By object, By parent, By material) or a **Material** source in Rendered view (By
@@ -1114,7 +1138,7 @@ of your own, and the last three also need `vendor/`. Behaviour in the browser is
 | `node tools/make-tree-test.js` | Writes `samples/tree-test.3dm`: floating canopies on sloping ground (one at an overhang) and flat tree symbols, for checking magic trees |
 | `node tools/test-wind.js` | Checks the wind grid round a model, the inlet profile, the solid cells and the results map |
 | `node tools/test-skyview.js` | Checks the sky view factors against skies with known answers, the surroundings on level ground, and the fisheye layout |
-| `node tools/test-energy-materials.js` | Checks the energy materials library: values in range, groups, and an energy material for every magic material |
+| `node tools/test-energy-materials.js` | Checks the energy materials library: values in range, groups, an energy material for every magic material, each material's look, and that magic materials keep their colours |
 | `node tools/test-hover.js` | Checks the card of readouts under the cursor |
 | `node tools/make-magic-block.js tree`, or `from <file.3dm> <block> <id> <name>` | Prints an entry for the magic block library in `src/magicblocks.js` |
 | `node tools/test-extract.js <file.3dm>` | Runs the model extraction under Node and prints a summary |
