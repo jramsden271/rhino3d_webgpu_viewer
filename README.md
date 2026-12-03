@@ -655,7 +655,8 @@ spacing and seconds) under Analyse.
   (all-weather, the default) or Even (isotropic); see below. Sky dome: 145 patches (Tregenza, the
   default) or 577 (Reinhart). The sun is counted at the centre of the patch it is in, within about
   6° of where it is on the coarser dome and 3° on the finer, so the finer one gives sharper shadow
-  edges in the irradiance views, for about four times the sky run's time.
+  edges in the irradiance views, for about three times the sky run's time (about half a second
+  more on Medium).
 - **Update automatically** recalculates soon after any change. Off, the results stay as they are
   while the settings change (quicker for long periods), and ticking it again calculates. A run
   can be stopped.
