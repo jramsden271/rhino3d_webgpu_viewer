@@ -323,7 +323,8 @@ and grass in front of ground/terrain. This follows each layer's magic material, 
 Magic off.
 
 **Energy materials** say what a layer's surfaces are made of, for how they reflect sunlight and
-take up and give off heat: what thermal comfort and analysis will use (nothing uses them yet).
+take up and give off heat: the [radiant temperature](#thermal-comfort) uses them for the surfaces
+the person sees, and for the sun through glass and tree canopies (Sun exposure does not yet).
 Each layer has one, set in the same dialog (double-click the layer's row, in any view):
 
 - **Auto** (the default): the layer's magic material's own energy material (below), whether or
@@ -356,13 +357,16 @@ Choosing one gives the layer that look in Rendered view, so a layer of buff bric
 | Red masonry | Brick, red |
 
 Each material has a conductivity, density and specific heat (how it conducts and stores heat), a
-typical thickness, its solar reflectance (albedo), solar transmittance and thermal emissivity, and a
-kind: vegetation and water stay near the air temperature (they evaporate), glazing lets sunlight
-through. The values are typical ones from published ranges, not those of a product: conductivity,
+typical thickness, its solar reflectance (albedo), solar transmittance and thermal emissivity, its
+evaporative share (how much of the sunlight it takes up goes into evaporating water: about 0.6 for
+grass and trees, 0.5 for water, 0.4 for sedum, 0.3 for moist soil, from typical daytime Bowen
+ratios; 0 for dry surfaces), and a kind: vegetation, water (stirred, so all its depth stores heat),
+glazing (lets sunlight through, not long-wave) or solid. The values are typical ones from published ranges, not those of a product: conductivity,
 density and specific heat from ISO 10456 and CIBSE Guide A; solar reflectance and emissivity from
 Oke's *Boundary Layer Climates* and the Lawrence Berkeley National Laboratory Heat Island Group's
 pavement and roof measurements; metal emissivity from Akbari and Konopacki; tree canopy
-transmittance from measurements of urban trees in summer. `src/energymaterials.js` lists them, with
+transmittance from measurements of urban trees in summer; Bowen ratios from Grimmond and Oke's
+and others' measurements. `src/energymaterials.js` lists them, with
 each material's sources.
 
 The keyword lists are at the top of `src/materials.js`; edit them to match your own layer
@@ -884,29 +888,55 @@ here even though you can walk through them; glass counts as opaque. It reads:
   two more parts, from the view round the camera that [Sky view](#sky-view) draws: each surface
   seen is tested for sun with a depth map from the sun (as Sun exposure does), and its facing is
   taken from its neighbours in the view. Each counts by its share of the sphere of directions round
-  the person:
-  - **reflected light**: a quarter (reflectance 0.25, as ladybug-comfort uses outdoors) of the
-    direct sun on it (by how square it faces the sun, where it is in sun) and of the skylight on it
-    (by how much sky it faces);
-  - **sun-warmed surfaces**: a surface in sun is taken to be warmer than the air by the sun it
-    absorbs over 24 W/m²K, which puts sunlit paving 20-30 °C above the air in summer, as measured;
-    one in shade is taken to be at the air temperature.
+  the person (so a shaded patch close by counts for more than a sunlit one far away), and by what it
+  is made of: its layer's [energy material](#energy-materials), listed under **Surfaces seen** in
+  the details.
+  - **reflected light**: the material's solar reflectance (0.25 for typical paving, as
+    ladybug-comfort uses outdoors; 0.75 for white render; 0.06 for water) of the direct sun on it
+    (by how square it faces the sun, where it is in sun) and of the skylight on it (by how much sky
+    it faces);
+  - **sun-warmed surfaces**: a surface is taken to be warmer than the air by the sun and skylight
+    it absorbs, less the long-wave it loses to a sky colder than the air, over a heat transfer
+    coefficient of about 14 W/m²K (convection and radiation) plus a stand-in for its thermal mass:
+    the conductance of the material heated once a day (its effusivity × √ω for a deep material,
+    ρ·c·thickness × ω for a thin sheet, ω = 2π / 24 h). Aged asphalt comes out at 24 W/m²K in all,
+    which puts sunlit paving 20-30 °C above the air in summer, as measured; under 600 W/m² of
+    direct sun, unfinished concrete is about 13 °C above the air, thin dark metal about 37 °C,
+    grass about 7 °C and water about 1 °C. Plants, wet ground and water spend part of the sunlight
+    evaporating water (the material's evaporative share, from typical Bowen ratios), and leaves lose
+    heat from both sides. A surface counts by its emissivity; bare metal, which gives off little,
+    mirrors the cold sky instead (counted with the cold sky). At night surfaces are taken to be at
+    the air temperature: how they cool needs the hours before, which is not counted yet.
 
-  Below the horizon, where nothing is drawn, open ground in the sun is assumed; with no model, open
-  ground all round. That case reflects what SolarCal's own formula gives in the open and adds
-  direct normal × sin(altitude) / 64, about 9 °C for 600 W/m² of direct sun on the ground. The
-  details show the share of the surfaces seen that are in sun.
+  Below the horizon, where nothing is drawn, open ground in the sun is assumed, of the material
+  straight below the person; with no model, open ground of unfinished concrete all round. Open
+  ground of plain material (reflectance 0.25, 24 W/m²K) reflects what SolarCal's own formula gives in
+  the open and adds (direct normal × sin(altitude) + diffuse) / 64: about 9 °C for 600 W/m² of
+  direct sun on the ground. The details show the share of the surfaces seen that are in sun.
 
   Sun and shade typically come out 15-30 °C apart in radiant temperature, in line with field
   measurements of 18-30 °C, which typically adds 4-7 °C to the UTCI. The cold sky takes some
   off, day and night: half the sky's temperature less the air's (ladybug-comfort's
   `longwave_mrt_delta_from_horiz_ir`), with the sky temperature from the weather file's horizontal
-  infrared radiation, and ground and walls taken to be at the air temperature.
+  infrared radiation.
 
   The skylight and the cold sky count only the sky the person sees: the share of the sky seen from
   the camera, worked out as in [Sky view](#sky-view) (shown as **Sky seen** in the details; all of
-  it with no model). Not counted yet: surfaces heating up and cooling down over the day (each is as
-  warm as the sun on it now), their materials, and light reflected more than once.
+  it with no model). The skylight weights each part of the sky by how bright it is in Perez's
+  all-weather sky (as Sun exposure's Perez sky, brightest round the sun and, when clear, towards the
+  horizon), so in shade, with the sky round the sun hidden, the person gets less of the skylight
+  than their share of the sky; the details show both when they differ.
+
+  **Glass and tree canopies** let some sun through, by their energy material's solar
+  transmittance: the sun on the person is cut to that share (the details say what it comes
+  through), as is the sun on the surfaces they shade, and the sky beyond them counts by that share
+  too, for the cold sky only through canopies (glass does not pass long-wave radiation). On the way
+  to the sun each object counts once, however many of its faces the ray crosses; for the surfaces
+  seen, only the nearest such surface between them and the sun counts. The Sky view widget's own
+  figures, and Sun exposure, still treat them as solid.
+
+  Not counted yet: how surfaces heat up and cool down over the hours before, mirror-like
+  reflections from glass, and light reflected more than once.
 - **Clouds** are counted in one of two ways:
   - By default, the direct sun is the weather file's hourly direct normal radiation: an
     average that already allows for that hour's cloud by dimming the sun evenly. This is how
@@ -925,8 +955,8 @@ here even though you can walk through them; glass counts as opaque. It reads:
     gives the same values on both) so the panel and the picture agree.
 
 The value and its category show first; **Details** opens to show the simulated clouds option, and
-the air temperature, humidity, wind, sun, sky seen, surfaces in sun and radiant temperature that
-went into it.
+the air temperature, humidity, wind, sun, sky seen, surfaces seen, surfaces in sun and radiant
+temperature that went into it.
 
 This is an estimate for comparing places and times, not a substitute for a full outdoor
 comfort study.
@@ -1162,7 +1192,7 @@ src/wind.js              Wind (CFD-lite): the grid round the model, the model in
 src/lbm.js               the lattice Boltzmann wind solver (WebGPU compute)
 src/person.js            the person drawn in the model, standing or sitting on a stool; the walking figure's poses
 src/measure.js           Measure: the distance between two points picked on the model, and its widget
-src/skyview.js           sky view: the hemicube layout, sky view factors, and the fisheye picture
+src/skyview.js           sky view: the hemicube layout, sky view factors, the surfaces and sky seen by material, and the fisheye picture
 src/epw.js               EnergyPlus weather files: location and hourly weather by date and time
 src/clouds.js            cloud cover, sun and sky strength from the weather file; clear-sky models
 src/utci.js              UTCI (Universal Thermal Climate Index), its stress categories, SolarCal sun on a person
@@ -1187,8 +1217,12 @@ ladybug-comfort does) and relative humidity in %. `utciMany` runs it over arrays
 temperature from sun and sky (SolarCal, ASHRAE 55's formulas and projection factor tables, as in
 jsthermalcomfort's `solar_gain`, but with the weather file's measured diffuse radiation),
 `skyLongwaveMrtDelta` the long-wave loss to the sky, and `surroundingsGains` the light reflected
-and the warmth given off by the surfaces seen, from `skyview.js`'s `surroundingsView`. `node tools/test-utci.js` checks the UTCI against values from
-ladybug-comfort, the sky loss against its formula, and `solarCal` against jsthermalcomfort,
+and the warmth given off by the surfaces seen, from `skyview.js`'s `surroundingsView`, with
+`surfaceResponse` giving how each energy material reflects, warms and emits (`skyview.js`'s
+`skySeen` and `skyLightSeen` give the sky seen through glass and canopies, and its Perez-weighted
+share). `node tools/test-utci.js` checks the UTCI against values from
+ladybug-comfort, the sky loss against its formula, `solarCal` against jsthermalcomfort, and the
+materials' warming against the plain 24 W/m²K,
 which is a development dependency for that test only and is not bundled into the page.
 
 ## Future work

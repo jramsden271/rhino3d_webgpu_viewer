@@ -169,28 +169,135 @@ export function surroundingPoints(data, N, eye) {
 //  - diffuse: by how much sky each surface faces ((1 + its normal's upward part) / 2, as if nothing
 //    stood in its way): times the diffuse horizontal radiation, the skylight on them;
 //  - surfaces: the share of the view that is surfaces, and sunlit the share of those in sun.
+// With surf, what each surface is made of (by object: typed arrays tau and mat, the index of its
+// material (< nMat), or -1; byMat, utci.js's surfaceResponse of each material; and ground, the
+// material used where nothing is drawn below the horizon, or null for that of what is straight
+// down), also the sums
+// utci.js's surroundingsGains takes: reflDir and reflDif (the above times each one's reflectance),
+// warmDir and warmDif (times how much the sun warms it, a, and its emissivity), warmSky (its
+// diffuse share times how much the cold sky cools it, b, and its emissivity) and mirror (its
+// diffuse share times 1 - emissivity); and mats, the share of the view each material takes (by mat).
+// A surface that lets light through (glass, a canopy) counts as a surface by 1 - tau of its share;
+// the rest is the sky beyond above the horizon (skySeen), the ground beyond below it. Without surf,
+// every surface is utci.js's SURFACE_PLAIN.
 // Below the horizon, where nothing was seen, is counted as open level ground in the sun. In the
 // open (nothing seen at all) direct is sin(altitude) / 2 and diffuse 1/2.
-export function surroundingsView(data, N, { normals, block }, sun, lit) {
+const PLAIN = { rho: 0.25, tau: 0, eps: 1, a: 0.75 / 24, b: 0, mat: -1 };
+export function surroundingsView(data, N, { normals, block }, sun, lit, surf = null, nMat = 0) {
   const { dirs, sphereW } = skyTexels(N), sinAlt = Math.max(0, sun[2]);
   let direct = 0, diffuse = 0, surfaces = 0, sunlit = 0;
+  let reflDir = 0, reflDif = 0, warmDir = 0, warmDif = 0, warmSky = 0, mirror = 0;
+  if (!surf) nMat = 0;
+  // The ground where nothing is drawn: the material given, else that of what is straight down, else plain.
+  const G = { slot: nMat };
+  if (surf) {
+    const down = Math.round(data[skyTexelAt([0, 0, -1], N) * 4 + 3]) - 1;
+    const m = surf.ground ?? (down >= 0 && down < surf.rho.length ? surf.mat[down] : -1);
+    if (m >= 0) G.slot = m;
+  }
+  const n = surf ? surf.rho.length : 0;
+  // The sums for the materials go texel by texel into the arrays below (by material; the last
+  // slot for the plain material), and are added up at the end: much quicker than adding to each sum.
+  const M = nMat + 1, wC = new Float64Array(M), wF = new Float64Array(M), wSun = new Float64Array(M), wAll = new Float64Array(M);
   for (let k = 0; k < sphereW.length; k++) {
     const w = sphereW[k];
     if (data[k * 4 + 3] > 0.5) {
       const c = Math.max(0, normals[k * 3] * sun[0] + normals[k * 3 + 1] * sun[1] + normals[k * 3 + 2] * sun[2]);
-      const l = c > 0 && lit ? lit[block[k]] : 0;
+      const l = c > 0 && lit ? lit[block[k]] : 0, f = (1 + normals[k * 3 + 2]) / 2;
       direct += w * c * l;
-      diffuse += (w * (1 + normals[k * 3 + 2])) / 2;
+      diffuse += w * f;
       surfaces += w;
       sunlit += w * l;
+      const o = Math.round(data[k * 4 + 3]) - 1;
+      if (o >= 0 && o < n && surf.mat[o] >= 0) {
+        const tau = surf.tau[o], m = surf.mat[o], ws = w * (1 - tau);
+        wC[m] += ws * c * l; wF[m] += ws * f; wAll[m] += ws;
+        if (tau > 0 && dirs[k * 3 + 2] < 0) wSun[G.slot] += w * tau;
+      } else { wC[nMat] += w * c * l; wF[nMat] += w * f; wAll[nMat] += w; }
     } else if (dirs[k * 3 + 2] < 0) {
       direct += w * sinAlt;
       diffuse += w;
       surfaces += w;
       if (sinAlt > 0) sunlit += w;
+      wSun[G.slot] += w;
     }
   }
-  return { direct, diffuse, surfaces, sunlit: surfaces > 0 ? sunlit / surfaces : 0 };
+  // Open ground (and what is beyond a see-through surface below the horizon): in the sun, facing up.
+  for (let m = 0; m < M; m++) { wC[m] += wSun[m] * sinAlt; wF[m] += wSun[m]; wAll[m] += wSun[m]; }
+  const mats = surf ? new Float64Array(nMat) : null;
+  for (let m = 0; m < M; m++) {
+    if (!wAll[m]) continue;
+    const S = m < nMat ? surf.byMat[m] : PLAIN;
+    reflDir += S.rho * wC[m]; reflDif += S.rho * wF[m];
+    warmDir += S.eps * S.a * wC[m]; warmDif += S.eps * S.a * wF[m]; warmSky += S.eps * S.b * wF[m];
+    mirror += (1 - S.eps) * wF[m];
+    if (mats && m < nMat) mats[m] = wAll[m];
+  }
+  return { direct, diffuse, surfaces, sunlit: surfaces > 0 ? sunlit / surfaces : 0, reflDir, reflDif, warmDir, warmDif, warmSky, mirror, mats };
+}
+
+// The sky above the horizon in blocks of B x B texels (none spanning two faces), for weighting the
+// sky by how bright each part of it is (a Perez sky): for each texel its block (-1 below the
+// horizon), and for each block its direction ({ dir, alt }, as exposure.js's perezSky takes them)
+// and its share of the sky (all, summing to 1, as skyTexels' solidW).
+const blockTables = new Map();
+export function skyBlocks(N, B = 4) {
+  const key = N + ':' + B;
+  if (blockTables.has(key)) return blockTables.get(key);
+  const { dirs, solidW } = skyTexels(N), W = 3 * N, idx = new Int32Array(W * 2 * N).fill(-1), sums = [], all = [];
+  for (const F of skyFaces(N).slice(0, 5)) {
+    const [x0, y0, w, h] = F.rect;
+    for (let by = 0; by < h; by += B) for (let bx = 0; bx < w; bx += B) {
+      const b = all.length, d = [0, 0, 0];
+      let a = 0;
+      for (let j = by; j < Math.min(by + B, h); j++) for (let i = bx; i < Math.min(bx + B, w); i++) {
+        const k = (y0 + j) * W + x0 + i;
+        idx[k] = b; a += solidW[k];
+        for (let c = 0; c < 3; c++) d[c] += dirs[k * 3 + c] * solidW[k];
+      }
+      const n = Math.hypot(...d) || 1;
+      sums.push({ dir: d.map((v) => v / n), alt: (Math.asin(Math.max(-1, Math.min(1, d[2] / n))) * 180) / Math.PI });
+      all.push(a);
+    }
+  }
+  const t = { idx, patches: sums, all: Float64Array.from(all) };
+  blockTables.set(key, t);
+  return t;
+}
+
+// The sky seen above the horizon, by block (skyBlocks): vis (sunlight and skylight) and visLong
+// (long-wave), each the share of the sky (solidW) seen in that block; through a surface that lets
+// light through (glass, a canopy) by its tau or tauLong (tau: typed arrays by object; none without).
+// short and long: the totals, the share of the sky seen (as skyViewFactors' sky, with nothing see-through).
+export function skySeen(data, N, tau = null) {
+  const { solidW } = skyTexels(N), { idx, all } = skyBlocks(N);
+  const vis = new Float64Array(all.length), visLong = new Float64Array(all.length);
+  let short = 0, long = 0;
+  for (let k = 0; k < idx.length; k++) {
+    const b = idx[k];
+    if (b < 0) continue;
+    let s = 1, l = 1;
+    if (data[k * 4 + 3] > 0.5) {
+      const o = Math.round(data[k * 4 + 3]) - 1;
+      s = tau && o < tau.tau.length ? tau.tau[o] : 0;
+      l = tau && o < tau.tau.length ? tau.tauLong[o] : 0;
+      if (!s && !l) continue;
+    }
+    vis[b] += solidW[k] * s; visLong[b] += solidW[k] * l;
+    short += solidW[k] * s; long += solidW[k] * l;
+  }
+  return { vis, visLong, short: Math.min(1, short), long: Math.min(1, long) };
+}
+
+// The share of the sky's light seen (seen: skySeen's), each block counting by its brightness
+// (bright: one for each of skyBlocks' patches, as perezSky gives them): with the sky even all over
+// (bright null) the share of the sky seen.
+export function skyLightSeen(seen, N, bright = null) {
+  if (!bright) return seen.short;
+  const { all } = skyBlocks(N);
+  let s = 0, t = 0;
+  for (let b = 0; b < all.length; b++) { s += bright[b] * seen.vis[b]; t += bright[b] * all[b]; }
+  return t > 0 ? Math.min(1, s / t) : seen.short;
 }
 
 // Draws the sky seen from the point as a fisheye picture into a size x size image (an ImageData's

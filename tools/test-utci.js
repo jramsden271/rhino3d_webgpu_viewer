@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { utci, utciMany, utciInRange, utciCategory, solarCal, SOLARCAL_POSTURES, skyLongwaveMrtDelta, surroundingsGains, openGroundView } = require('../src/utci.js');
+const { utci, utciMany, utciInRange, utciCategory, solarCal, SOLARCAL_POSTURES, skyLongwaveMrtDelta, surroundingsGains, openGroundView, surfaceResponse, surfaceStorage, SURFACE_H_OUT } = require('../src/utci.js');
 
 // [air temperature °C, mean radiant temperature °C, wind speed m/s, relative humidity %, UTCI °C]
 const REFERENCE = [
@@ -76,15 +76,34 @@ for (const [ir, t, sky, want] of [[330, 11, 1, -2.187932], [280, 20, 1, -12.3174
   check(Math.abs(got - want) < 1e-5, `skyLongwaveMrtDelta(${ir}, ${t}, ${sky}) = ${got}, expected ${want}`);
 }
 check(skyLongwaveMrtDelta(null, 20) === 0 && skyLongwaveMrtDelta(0, 20) === 0, 'no infrared reading: no change');
-// The surroundings: open sunlit ground reflects what SolarCal's formula gives in the open, and warms
-// the radiant temperature by dnr × sin(altitude) / 64.
+// The surroundings: open sunlit ground of the plain material reflects what SolarCal's formula gives
+// in the open, and the sun on it warms the radiant temperature by dnr × sin(altitude) / 64 (the
+// skylight on it adds diffuse / 64 more).
 for (const posture of SOLARCAL_POSTURES) for (const [alt, dnr, dif] of [[60, 800, 120], [20, 400, 200], [45, 0, 300]]) {
   const g = surroundingsGains(openGroundView(alt), dnr, dif);
   const want = solarCal(alt, dnr, dif, { posture }).reflected, got = solarCal(alt, dnr, dif, { posture, reflectedFlux: g.reflectedFlux }).reflected;
   check(Math.abs(got - want) < 1e-9, `open ground reflection ${posture} ${alt}°: ${got} vs ${want}`);
-  check(Math.abs(g.warmth - (dnr * Math.sin((alt * Math.PI) / 180)) / 64) < 1e-9, `open ground warmth ${alt}°: ${g.warmth}`);
+  check(Math.abs(g.warmth - (dnr * Math.sin((alt * Math.PI) / 180) + dif) / 64) < 1e-9, `open ground warmth ${alt}°: ${g.warmth}`);
 }
-check(surroundingsGains(openGroundView(-3), 500, 0).warmth === 0 && surroundingsGains({ direct: 0, diffuse: 0.5 }, 800, 100).warmth === 0, 'no sun on the surfaces: no warmth');
+check(surroundingsGains(openGroundView(-3), 500, 0).warmth === 0, 'no sun or sky on the surfaces: no warmth');
+
+// Materials (energymaterials.js): aged asphalt takes the 24 W/m²K the plain material uses; grass
+// and water stay far cooler in the sun; bare aluminium mirrors the cold sky; nothing is below the air
+// at night; only glass and canopies let light through, and no long-wave through glass.
+const { energyMaterial } = require('../src/energymaterials.js');
+const R = (id) => surfaceResponse(energyMaterial(id));
+check(Math.abs(SURFACE_H_OUT + surfaceStorage(energyMaterial('asphalt-aged')) - 24) < 0.05, 'aged asphalt: 24 W/m²K in all');
+const rise = (id) => R(id).a * 600;
+check(Math.abs(rise('asphalt-aged') - 22) < 0.5, `aged asphalt 22 °C above the air under 600 W/m² (${rise('asphalt-aged').toFixed(1)})`);
+check(rise('grass') < rise('asphalt-aged') / 2 && rise('water') < 2, `grass (${rise('grass').toFixed(1)}) and water (${rise('water').toFixed(1)}) stay cooler`);
+check(rise('concrete-unfinished') < rise('asphalt-aged') && rise('metal-dark') > rise('asphalt-aged'), 'heavy concrete warms less than asphalt, thin dark metal more');
+check(R('glass-clear').tau > 0.5 && R('glass-clear').tauLong === 0 && R('tree-canopy').tauLong === R('tree-canopy').tau, 'glass lets sun through but not long-wave; a canopy both');
+{
+  const al = surroundingsGains(openGroundView(40, R('aluminium-bare')), 600, 100, 25, 5);
+  const as = surroundingsGains(openGroundView(40, R('asphalt-aged')), 600, 100, 25, 5);
+  check(al.mirror < -5 && as.mirror > -1 && al.warmth < as.warmth, `bare aluminium mirrors the cold sky (${al.mirror.toFixed(1)}) and warms less`);
+  check(surroundingsGains(openGroundView(-5, R('asphalt-aged')), 0, 0, 15, -10).warmth === 0, 'night: surfaces at the air temperature, not below');
+}
 
 const t0 = performance.now();
 let sink = 0;

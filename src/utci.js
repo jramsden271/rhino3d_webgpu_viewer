@@ -233,32 +233,71 @@ export function skyTemperature(horizIr, emissivity = 0.95) {
   return (horizIr / (emissivity * 5.6697e-8)) ** 0.25 - 273.15;
 }
 
+// How a surface of a given energy material (energymaterials.js) takes the sun and sky, for the
+// radiant temperature. Gives { rho, tau, tauLong, eps, a, b }:
+//  - rho, tau: the share of sunlight it reflects and lets through; tauLong: the share of long-wave
+//    it lets through (a canopy's gaps; none through glass, which is opaque to long-wave);
+//  - eps: its thermal emissivity;
+//  - a: how much warmer than the air it gets per W/m² of sun falling on it (°C per W/m²): what it
+//    absorbs (1 - rho - tau), less the share spent evaporating water, over SURFACE_H_OUT (convection
+//    and radiation from the surface) plus storage, a stand-in for its thermal mass: under the
+//    day's sun a heavy surface does not reach the temperature it would if the sun stayed. Storage is
+//    the conductance of a material heated and cooled once a day: its effusivity √(kρc) × √ω for a
+//    deep one, or ρ·c·thickness × ω for a thin sheet (the lesser), ω = 2π / 24 h; water is stirred,
+//    so all its depth counts. Only the size of the peak is allowed for, not that it comes later.
+//    Leaves (a thin canopy) lose heat from both sides, so twice SURFACE_H_OUT.
+//  - b: likewise per W/m² of long-wave it loses to a sky colder than the air.
+// SURFACE_H_OUT makes aged asphalt come out at 24 W/m²K in all, as the radiant temperature used for
+// every surface before materials were counted: sunlit paving 20-30 °C above the air, as measured.
+export const SURFACE_H_OUT = 13.66;
+const DAY_OMEGA = (2 * Math.PI) / 86400;
+export function surfaceStorage(m) {
+  const slab = m.density * m.specificHeat * m.thickness * DAY_OMEGA;
+  if (m.kind === 'water') return slab;
+  return Math.min(Math.sqrt(m.conductivity * m.density * m.specificHeat * DAY_OMEGA), slab);
+}
+export function surfaceResponse(m) {
+  const rho = m.solarReflectance, tau = m.solarTransmittance, eps = m.thermalEmissivity;
+  const leaves = m.kind === 'vegetation' && m.thickness < 0.01;
+  const h = SURFACE_H_OUT * (leaves ? 2 : 1) + surfaceStorage(m), wet = 1 - (m.evaporative || 0);
+  return { rho, tau, tauLong: m.kind === 'glazing' ? 0 : tau, eps, a: ((1 - rho - tau) * wet) / h, b: (eps * wet) / h };
+}
+// What is assumed with no material to go by: as the radiant temperature counted every surface before
+// materials were (reflects a quarter, 24 W/m²K, a perfect emitter, no loss to the sky).
+export const SURFACE_PLAIN = { rho: 0.25, tau: 0, tauLong: 0, eps: 1, a: 0.75 / 24, b: 0 };
+
 // The surfaces round a person (ground, walls and anything else, above and below the horizon) as the
-// sun and sky light them, from what the person sees of them: view { direct, diffuse }, the shares of
-// the whole sphere of directions round the person, weighted as skyview.js's surroundingsView gives
-// them (direct by how square each surface faces the sun where it is in sun, diffuse by how much sky
-// it faces). dnr and diffuse: the direct normal and diffuse horizontal radiation, W/m². Gives:
-//  - reflectedFlux: the light they reflect onto the person (W/m², for solarCal), reflectance 0.25;
-//  - warmth: the rise in mean radiant temperature, °C, from their being warmed by the sun. Each
-//    surface in sun is taken to be warmer than the air by the sun it absorbs (1 - reflectance) over
-//    a heat transfer coefficient of 24 W/m²K (convection and radiation together), so sunlit paving
-//    in summer comes out 20-30 °C above the air, as measured; surfaces in shade are taken to be at
-//    the air temperature. Each counts in the radiant temperature by its share of the view.
-// Open level ground in the sun all round (view { direct: sin(altitude) / 2, diffuse: 1/2 }) reflects
-// what solarCal's formula gives in the open, and adds dnr × sin(altitude) / 64 of warmth: about
-// 9 °C for 600 W/m² of direct sun on the ground. It ignores how long surfaces take to heat up and
-// cool down, and what they are made of.
-export const SURFACE_REFLECTANCE = 0.25, SURFACE_H = 24;
-export function surroundingsGains({ direct, diffuse: dif }, dnr, diffuse) {
+// sun and sky light them, from what the person sees of them: view, sums over the whole sphere of
+// directions round the person, as skyview.js's surroundingsView gives them (each texel by its share
+// of the view and its surface's material: reflDir and warmDir weighted by how square it faces the sun
+// where in sun, reflDif and warmDif by how much sky it faces, warmSky by that and its long-wave loss,
+// mirror by the sky it faces and how little it emits). dnr and diffuse: the direct normal and
+// diffuse horizontal radiation, W/m²; ta: the air temperature, °C; tSky: the sky's (or null). Gives:
+//  - reflectedFlux: the light they reflect onto the person (W/m², for solarCal);
+//  - warmth: the rise in mean radiant temperature, °C, from their being warmer than the air: each
+//    surface by the sun and skylight it takes up, less what it loses to a sky colder than the air
+//    (surfaceResponse), counting by its share of the view and its emissivity. Never below 0: at
+//    night surfaces are taken to be at the air temperature (how they cool needs their past hours);
+//  - mirror: the fall in mean radiant temperature, °C, from low-emissivity surfaces (bare metal),
+//    which reflect the cold sky as much as they give off their own warmth.
+// Open level ground of plain material in the sun all round adds dnr × sin(altitude) / 64 of warmth
+// from the sun: about 9 °C for 600 W/m² of direct sun on the ground.
+export function surroundingsGains(view, dnr, diffuse, ta = 20, tSky = null) {
   const iDir = dnr > 0 ? dnr : 0, iDiff = diffuse > 0 ? diffuse : 0;
+  const cold = tSky != null && Number.isFinite(tSky) ? ta - tSky : 0;
+  const hr = 4 * 5.6697e-8 * (ta + 273.15) ** 3; // long-wave radiative heat transfer coefficient, W/m²K
   return {
-    reflectedFlux: SURFACE_REFLECTANCE * (iDir * direct + iDiff * dif),
-    warmth: ((1 - SURFACE_REFLECTANCE) * iDir * direct) / SURFACE_H,
+    reflectedFlux: iDir * view.reflDir + iDiff * view.reflDif,
+    warmth: Math.max(0, iDir * view.warmDir + iDiff * view.warmDif - hr * cold * view.warmSky),
+    mirror: -cold * view.mirror,
   };
 }
 
-// The view of open level ground in the sun all round, for surroundingsGains: what is assumed with
-// no model to look at. altitude: the sun's, degrees.
-export function openGroundView(altitude) {
-  return { direct: altitude > 0 ? Math.sin((Math.min(altitude, 90) * Math.PI) / 180) / 2 : 0, diffuse: 0.5, surfaces: 0.5, sunlit: altitude > 0 ? 1 : 0 };
+// The view of open level ground in the sun all round (of material s, a surfaceResponse; plain by
+// default), for surroundingsGains: what is assumed with no model to look at. altitude: the sun's, degrees.
+export function openGroundView(altitude, s = SURFACE_PLAIN) {
+  const direct = altitude > 0 ? Math.sin((Math.min(altitude, 90) * Math.PI) / 180) / 2 : 0;
+  return { direct, diffuse: 0.5, surfaces: 0.5, sunlit: altitude > 0 ? 1 : 0,
+    reflDir: s.rho * direct, reflDif: s.rho * 0.5, warmDir: s.eps * s.a * direct, warmDif: s.eps * s.a * 0.5,
+    warmSky: s.eps * s.b * 0.5, mirror: (1 - s.eps) * 0.5, mats: null };
 }
