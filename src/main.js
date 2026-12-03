@@ -2,6 +2,7 @@
 
 import { M4, V3 } from './math.js';
 import { MATERIAL_RULES, MAT_VEGETATION, MAT_WATER, SPECIAL, matchLayer } from './materials.js';
+import { ENERGY_DEFAULT, ENERGY_GROUPS, ENERGY_MATERIALS, MAGIC_ENERGY, energyMaterial, isEnergyMaterial } from './energymaterials.js';
 import { MAGIC_BLOCKS, MAGIC_BY_ID, MAGIC_PARENT_LAYER, magicMeshes } from './magicblocks.js';
 import { METRES_PER_UNIT, STRAY_RADIUS_M, SUB_SOURCES, blockTable, buildBatches, enumName, extractModel, extractScene, findStrays, mergeScenes, mulRM, pictureSurfaces } from './extract.js';
 import { Dialog } from './dialog.js';
@@ -1255,6 +1256,8 @@ function bindLayerMenu() {
 //   the viewer, used in Rendered view.
 // state.layerSpecial: layer id -> magic material (materials.js id, 0 = always off), as chosen
 //   in the viewer; layers not listed are Auto (matched by name).
+// state.layerEnergy: layer id -> energy material (energymaterials.js id), as chosen in the viewer;
+//   layers not listed are Auto (from their magic material, else the default).
 // They follow Rhino's rules: they change only objects whose colour or material comes from that
 // layer. state.objEdits: object key -> changed attributes ({ cs, oc, ms, mi, layer }, see resolveLook
 // in extract.js). state.blockSub: block definition id -> its sub-element setting (see Blocks).
@@ -1264,7 +1267,7 @@ function bindLayerMenu() {
 
 const rgbHex = (rgb) => '#' + rgb.map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('');
 const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
-const NO_EDITS = () => ({ layerMat: {}, layerColor: {}, layerSpecial: {}, objEdits: {}, blockSub: {}, blockMagic: {} });
+const NO_EDITS = () => ({ layerMat: {}, layerColor: {}, layerSpecial: {}, layerEnergy: {}, objEdits: {}, blockSub: {}, blockMagic: {} });
 Object.assign(state, NO_EDITS());
 
 // Swatches and dialogs show materials in Rendered view and display colours otherwise.
@@ -1290,6 +1293,17 @@ function layerSpecialInfo(i) {
   return set === undefined ? { id: match?.id || 0, auto: true, match } : { id: set, auto: false, match };
 }
 const layerSpecialId = (i) => layerSpecialInfo(i).id;
+
+// A layer's energy material (what its surfaces are made of, for heat and light: energymaterials.js):
+// { id, auto (not chosen in the viewer), from: 'set', 'magic' (its magic material's own, whether or
+// not magic materials are shown) or 'default', magic (the magic material id) }. layerEnergy gives
+// the material itself, for the calculations.
+function layerEnergyInfo(i) {
+  const l = model.layers[i], set = l ? state.layerEnergy[l.id] : undefined, magic = l ? layerSpecialId(i) : 0;
+  if (set !== undefined) return { id: set, auto: false, from: 'set', magic };
+  return MAGIC_ENERGY[magic] ? { id: MAGIC_ENERGY[magic], auto: true, from: 'magic', magic } : { id: ENERGY_DEFAULT, auto: true, from: 'default', magic };
+}
+const layerEnergy = (i) => energyMaterial(layerEnergyInfo(i).id);
 
 // What a layer's material looks like in Rendered mode, for its swatch and as the dialog's
 // starting point. special: the magic material shown (0 when the Magic button is off).
@@ -1333,7 +1347,7 @@ const editsKey = () => model && `3dm-viewer:edits:${model.name}:${model.size}`;
 const oldMaterialsKey = () => model && `3dm-viewer:materials:${model.name}:${model.size}`;
 // Layers whose material or magic material was set in the viewer.
 const editedMaterialLayers = () => new Set([...Object.keys(state.layerMat), ...Object.keys(state.layerSpecial)]);
-const editCount = () => ({ mat: editedMaterialLayers().size, col: Object.keys(state.layerColor).length,
+const editCount = () => ({ mat: editedMaterialLayers().size, col: Object.keys(state.layerColor).length, energy: Object.keys(state.layerEnergy).length,
   obj: Object.keys(state.objEdits).length, blocks: Object.keys(state.blockSub).length, magic: Object.keys(state.blockMagic).length });
 
 // Where a model's changes and view are kept: in its project when it has one (so they go with the project into a
@@ -1372,9 +1386,9 @@ function saveEdits() {
   const n = editCount(), north = state.sun.north;
   try {
     if (!model.projectId) localStorage.removeItem(oldMaterialsKey());
-    if (n.mat + n.col + n.obj + n.blocks + n.magic || north !== fileNorth()) {
-      const { layerMat, layerColor, layerSpecial, objEdits, blockSub, blockMagic } = state;
-      writeStored('edits', { layerMat, layerColor, layerSpecial, objEdits, blockSub, blockMagic, north });
+    if (n.mat + n.col + n.energy + n.obj + n.blocks + n.magic || north !== fileNorth()) {
+      const { layerMat, layerColor, layerSpecial, layerEnergy, objEdits, blockSub, blockMagic } = state;
+      writeStored('edits', { layerMat, layerColor, layerSpecial, layerEnergy, objEdits, blockSub, blockMagic, north });
     } else writeStored('edits', null);
   } catch (e) { /* storage unavailable: changes last for this session only */ }
 }
@@ -1550,7 +1564,7 @@ function checkAnalysis(a, key, run, sync) {
 
 const history = { undo: [], redo: [], coalesce: null };
 const UNDO_LIMIT = 100;
-const editSnapshot = () => structuredClone({ layerMat: state.layerMat, layerColor: state.layerColor, layerSpecial: state.layerSpecial, objEdits: state.objEdits, blockSub: state.blockSub, blockMagic: state.blockMagic,
+const editSnapshot = () => structuredClone({ layerMat: state.layerMat, layerColor: state.layerColor, layerSpecial: state.layerSpecial, layerEnergy: state.layerEnergy, objEdits: state.objEdits, blockSub: state.blockSub, blockMagic: state.blockMagic,
   north: state.sun.north });
 
 // Call before a change. Repeated changes with the same key (dragging a slider or colour picker)
@@ -1595,7 +1609,7 @@ async function restoreEdits(e) {
   const magicChange = JSON.stringify(state.blockMagic) !== JSON.stringify(e.blockMagic);
   const objectsChange = magicChange || JSON.stringify(state.objEdits) !== JSON.stringify(e.objEdits) || JSON.stringify(state.blockSub) !== JSON.stringify(e.blockSub);
   const vegBefore = model.layers.map((_, i) => layerSpecialId(i) === MAT_VEGETATION).join();
-  Object.assign(state, { layerMat: structuredClone(e.layerMat), layerColor: structuredClone(e.layerColor), layerSpecial: structuredClone(e.layerSpecial), blockSub: structuredClone(e.blockSub), blockMagic: structuredClone(e.blockMagic) });
+  Object.assign(state, { layerMat: structuredClone(e.layerMat), layerColor: structuredClone(e.layerColor), layerSpecial: structuredClone(e.layerSpecial), layerEnergy: structuredClone(e.layerEnergy || {}), blockSub: structuredClone(e.blockSub), blockMagic: structuredClone(e.blockMagic) });
   const vegChange = vegBefore !== model.layers.map((_, i) => layerSpecialId(i) === MAT_VEGETATION).join();
   if (objectsChange) applyObjectEdits(e.objEdits);
   if (objectsChange || vegChange) await rebuildModel();
@@ -1615,7 +1629,8 @@ function loadEdits() {
   e = e || {};
   const ids = new Set(model.layers.map((l) => l.id));
   const known = (o) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => ids.has(k)));
-  Object.assign(state, NO_EDITS(), { layerMat: known(e.layerMat), layerColor: known(e.layerColor), layerSpecial: known(e.layerSpecial) });
+  Object.assign(state, NO_EDITS(), { layerMat: known(e.layerMat), layerColor: known(e.layerColor), layerSpecial: known(e.layerSpecial),
+    layerEnergy: Object.fromEntries(Object.entries(known(e.layerEnergy)).filter(([, v]) => isEnergyMaterial(v))) });
   // Older saves kept the type with the material: 0 (plain colour) meant no magic material.
   for (const [id, m] of Object.entries(state.layerMat)) {
     if (m.type === undefined) continue;
@@ -1637,6 +1652,7 @@ function loadEdits() {
   const n = editCount(), parts = [];
   if (n.col) parts.push(`colours on ${n.col} layer${n.col > 1 ? 's' : ''}`);
   if (n.mat) parts.push(`materials on ${n.mat} layer${n.mat > 1 ? 's' : ''}`);
+  if (n.energy) parts.push(`energy materials on ${n.energy} layer${n.energy > 1 ? 's' : ''}`);
   if (n.obj) parts.push(`${n.obj.toLocaleString()} object${n.obj > 1 ? 's' : ''} changed`);
   if (n.blocks) parts.push(`sub-element settings on ${n.blocks.toLocaleString()} block${n.blocks > 1 ? 's' : ''}`);
   if (n.magic) parts.push(`magic blocks on ${n.magic.toLocaleString()} block${n.magic > 1 ? 's' : ''}`);
@@ -1776,14 +1792,49 @@ function openMaterialDialog(layers, anchor) {
     $('matColor').value = rgbHex(look.rgb);
     $('matGloss').value = look.gloss;
     $('matAlpha').value = 1 - look.alpha;
-    $('matReset').hidden = !layers.some((i) => editedMaterialLayers().has(L[i].id));
+    $('matReset').hidden = !layers.some((i) => editedMaterialLayers().has(L[i].id) || state.layerEnergy[L[i].id]);
   } else {
     matMixed = { matColor: matSame((i) => rgbHex(layerDisplayRgb(i))) === undefined };
     $('matColor').value = rgbHex(layerDisplayRgb(first));
     $('matReset').hidden = !layers.some((i) => state.layerColor[L[i].id]);
   }
   syncMaterialDialog();
+  // The energy material, in either view: Auto names what it gives when the layers agree.
+  const esel = $('matEnergy'), energy = matSame((i) => state.layerEnergy[L[i].id] ?? 'auto'), autoTo = matSame((i) => layerEnergyInfo(i).id);
+  matMixed.matEnergy = energy === undefined;
+  esel.querySelector('option[value=""]')?.remove();
+  esel.querySelector('option[value="auto"]').textContent = energy === 'auto' && autoTo ? `Auto (${energyMaterial(autoTo).name})` : 'Auto';
+  if (matMixed.matEnergy) esel.insertAdjacentHTML('afterbegin', '<option value="" disabled>Mixed</option>');
+  esel.value = energy ?? '';
+  syncEnergyHint();
   if (anchor) placePopover(dlg, anchor, 'layersPanel');
+}
+
+// Where the energy material comes from, and what it does with sunlight and heat.
+function syncEnergyHint() {
+  const info = layerEnergyInfo(matLayers[0]), m = energyMaterial(info.id), n = matLayers.length;
+  const same = matSame((i) => layerEnergyInfo(i).id) !== undefined;
+  const why = matMixed.matEnergy ? 'These layers have different energy material settings.'
+    : !info.auto ? (n > 1 ? `Chosen in this viewer, on all ${n}.` : 'Chosen in this viewer.')
+    : !same ? 'Auto: each layer from its own magic material, else the default (Concrete, unfinished).'
+    : info.from === 'magic' ? `Auto: from the ${SPECIAL[info.magic].name} magic material.`
+    : `Auto: ${info.magic ? `the ${SPECIAL[info.magic].name} magic material has none, so` : 'no magic material, so'} the default: ${energyMaterial(ENERGY_DEFAULT).name}.`;
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  const props = matMixed.matEnergy || !same ? '' : [`Reflects ${pct(m.solarReflectance)} of sunlight`, m.solarTransmittance ? `lets ${pct(m.solarTransmittance)} through` : null,
+    `emissivity ${m.thermalEmissivity.toFixed(2)}`, `${m.density.toLocaleString()} kg/m³`, m.kind === 'vegetation' || m.kind === 'water' ? 'stays near air temperature (evaporates)' : null].filter(Boolean).join(' · ');
+  $('matEnergyHint').textContent = why;
+  $('matEnergyProps').textContent = props;
+  $('matEnergyProps').hidden = !props;
+}
+
+// A new energy material for the layers in the window (an undo step). Nothing is drawn differently.
+function onEnergyEdit() {
+  const L = model.layers, v = $('matEnergy').value;
+  recordUndo(`Change energy material (${matWhat()})`);
+  for (const i of matLayers) { if (v === 'auto') delete state.layerEnergy[L[i].id]; else state.layerEnergy[L[i].id] = v; }
+  saveEdits();
+  openMaterialDialog(matLayers);
+  if (state.sel.ids.length) showInspector();
 }
 const refreshMaterialDialog = () => { if (matOpen()) openMaterialDialog(matLayers); };
 
@@ -1936,6 +1987,10 @@ function bindMaterialDialog() {
     MATERIAL_RULES.map((r) => `<option value="${r.id}">${r.name}</option>`).join('');
   for (const id of ['matColor', 'matGloss', 'matAlpha']) $(id).addEventListener('input', onMaterialEdit);
   $('matSpecial').addEventListener('change', onMaterialEdit);
+  // The energy materials, by group; Auto first.
+  $('matEnergy').innerHTML = '<option value="auto">Auto</option>' + ENERGY_GROUPS.map((g) => `<optgroup label="${escapeHtml(g)}">${
+    ENERGY_MATERIALS.filter((m) => m.group === g).map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('')}</optgroup>`).join('');
+  $('matEnergy').addEventListener('change', onEnergyEdit);
   // A drag of a slider or the colour picker is one undo step; it ends with the change event.
   for (const id of ['matColor', 'matGloss', 'matAlpha']) $(id).addEventListener('change', endUndoGroup);
   const close = () => { $('matDialog').hidden = true; matLayers = []; endUndoGroup(); };
@@ -1951,6 +2006,7 @@ function bindMaterialDialog() {
       const wasVeg = layerSpecialId(i) === MAT_VEGETATION;
       delete state.layerMat[id];
       delete state.layerSpecial[id];
+      delete state.layerEnergy[id];
       if (wasVeg !== (layerSpecialId(i) === MAT_VEGETATION)) veg = true;
     }
     if (veg) rebuildModel();
@@ -2368,6 +2424,7 @@ function showInspector() {
       ['Type', o.k === 'inst' ? `Block · ${blockLink(o.idef)}` : escapeHtml(o.type), true],
       ['Layer', layerLink(o.layer), true],
       srcRow,
+      ['Energy material', model.layers[o.layer] ? layerEnergy(o.layer).name : '—'],
       ['Size', sizeText],
       ['Triangles', o.triangles.toLocaleString()],
       ...o.userText.map(([k, v]) => [k, v]),
@@ -2387,6 +2444,7 @@ function showInspector() {
       ['Types', types.slice(0, 4).map(([t, n]) => `${n} × ${model.blocks.has(t) ? `Block · ${blockLink(t)}` : escapeHtml(t)}`).join('<br>') + (types.length > 4 ? `<br>and ${types.length - 4} more` : ''), true],
       ['Layers', layers.slice(0, 4).map(([l]) => layerLink(l)).join('<br>') + (layers.length > 4 ? `<br>and ${layers.length - 4} more` : ''), true],
       srcRow,
+      ['Energy material', (() => { const e = new Set(layers.filter(([l]) => model.layers[l]).map(([l]) => layerEnergy(l).name)); return e.size === 1 ? [...e][0] : `${e.size} different`; })()],
       ['Extent', sizeText],
       ['Triangles', objs.reduce((s, o) => s + o.triangles, 0).toLocaleString()],
     ];
