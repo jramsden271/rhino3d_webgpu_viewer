@@ -520,7 +520,7 @@ async function attachRhinoFiles(entries) {
   for (const { file, handle } of withHandle) await Recent.attach(projectId, handle, file);
   renderRecent();
   await showProject(projectId);
-  attachDialog?.refresh();
+  refreshAttached();
 }
 
 // The custom location, city, weather files and choice of location linked to a model come back with it.
@@ -3080,7 +3080,7 @@ function applyLocation() {
   $('btnWeather').title = e ? `Weather data source: ${e.fileName}` : 'Weather data source: none yet. Attach a weather file (EPW) first';
   locationDialog?.refresh();
   weatherDialog?.refresh();
-  attachDialog?.refresh();
+  refreshAttached();
   syncDateWeather();
   redraw();
 }
@@ -3241,7 +3241,7 @@ function syncResults() {
   fillStreamlines();
   fillMaps();
   fillResultsMenu();
-  attachDialog?.refresh();
+  refreshAttached();
   redraw();
 }
 
@@ -6570,7 +6570,7 @@ function newProject() {
   $('blockList').innerHTML = '';
   $('undoRedo').hidden = true;
   clearHistory();
-  attachDialog?.refresh();
+  refreshAttached();
   current = { id: Recent.newId(), name: UNTITLED, blank: true };
   showProjectName();
   redraw();
@@ -6896,8 +6896,14 @@ async function renderRecent() {
   const list = await Recent.list(), box = projectsMenu.body.querySelector('.proj-list');
   const q = projectsMenu.body.querySelector('.proj-filter').value.trim().toLowerCase();
   const fileNames = (r) => [...r.files.map((f) => f.name), ...(r.epws || []).map((e) => e.name), ...(r.results || []).map((x) => x.name)];
-  const shown = list.filter((r) => !q || [r.name, ...fileNames(r)].some((n) => n?.toLowerCase().includes(q)));
-  const date = (t) => new Date(t).toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+  const shown = list.filter((r) => !q || [r.name, ...fileNames(r)].some((n) => n?.toLowerCase().includes(q))).sort((a, b) => (b.opened || 0) - (a.opened || 0));
+  // "today, 14:05", "yesterday, 09:30", or "2 Dec 2026, 14:05".
+  const date = (t) => {
+    const d = new Date(t), day = new Date(d).setHours(0, 0, 0, 0), today = new Date().setHours(0, 0, 0, 0);
+    const time = d.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' });
+    const when = day === today ? 'today' : Math.round((today - day) / 864e5) === 1 ? 'yesterday' : d.toLocaleDateString(undefined, { day: 'numeric', month: 'short', year: 'numeric' });
+    return `${when}, ${time}`;
+  };
   box.replaceChildren();
   thumbUrls.splice(0).forEach((u) => URL.revokeObjectURL(u));
   if (!Recent.supported) { box.innerHTML = '<div class="fine">Projects are kept in Chrome and Edge only.</div>'; return; }
@@ -6918,7 +6924,7 @@ async function renderRecent() {
     });
     const n = fileNames(r).length;
     row.querySelector('.proj-name').textContent = r.name;
-    row.querySelector('.proj-info').textContent = [`${n} file${n === 1 ? '' : 's'}`, `opened ${date(r.opened)}`].join(' · ');
+    row.querySelector('.proj-info').textContent = [`${n} file${n === 1 ? '' : 's'}`, r.opened ? `opened ${date(r.opened)}` : ''].filter(Boolean).join(' · ');
     row.querySelector('.proj-open').title = [r.name, ...fileNames(r)].join('\n');
     // The menu stays open, so one project after another can be looked at.
     row.querySelector('.proj-open').addEventListener('click', () => openRecent(r));
@@ -7044,6 +7050,7 @@ async function showProject(projectId, given = null) {
       sources.push({ key: f.id, name: f.name, bytes: new Uint8Array(await blob.arrayBuffer()), handle: f.handle ?? null, zip: f.zip ?? null, entry: f.entry ?? null });
     }
     missingFiles = new Set(missing.map((f) => f.id));
+    await Recent.touch(projectId);
     // The view open now is saved, and written, before the project's saved state is read: reopening the
     // project that is open must find the view as it is, not the one saved before it.
     saveViewState();
@@ -7067,7 +7074,21 @@ async function showProject(projectId, given = null) {
     notice(`Could not open ${project.name}: ${e.message}${e.name === 'TimeoutError' ? ` ${STUCK_BROWSER}` : ''}`, true, 0, e.name === 'TimeoutError' ? CLEAR_ACTION : null);
   }
   renderRecent();
+  refreshAttached();
+}
+
+// What shows the attached files: the Attach files dialog, if open, and the count on its toolbar button: every
+// file it lists (the project's Rhino files, and its weather and results files), shown when there are any.
+function refreshAttached() {
   attachDialog?.refresh();
+  syncAttachCount();
+}
+async function syncAttachCount() {
+  const pid = openProjectId(), project = pid && Recent.supported ? (await Recent.list()).find((p) => p.id === pid) : null;
+  const n = (project?.files.length || 0) + site.epws.length + results.length, c = $('attachCount');
+  c.hidden = !n;
+  c.textContent = n > 99 ? '99+' : String(n);
+  $('btnResultsFiles').setAttribute('aria-label', n ? `Attach files (${n} attached)` : 'Attach files');
 }
 
 // The Rhino files of the open project that could not be found when it was opened (shown in Attach files).
