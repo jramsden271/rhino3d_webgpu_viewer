@@ -15,7 +15,7 @@ import { SOLARCAL_POSTURES, UTCI_CATEGORIES, UTCI_WIND_MIN, openGroundView, skyL
 import { ColourScales } from './colourscales.js';
 import { RESULT_PARSERS, cfdMapFind, cfdMapValueAt, cfdMapValues, cfdMapVertices, parseResultsFile, resultParsersFor, streamlineVertices } from './results.js';
 import { Meshes } from './mesh.js';
-import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureMeshes, exposurePointEstimate, exposureAreaStats, exposureSkyMatrix, skyPatches, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
+import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureMeshes, exposurePointEstimate, exposureAreaStats, exposureSkyMatrix, skyPatches, EXPOSURE_DOMES, EXPOSURE_SKIES, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
 import { Camera, movementRules } from './camera.js';
 import { ChoiceList, ToolbarMenu } from './toolmenu.js';
 import { RowSelection } from './listselect.js';
@@ -3739,6 +3739,8 @@ const expo = {
   // view: what Results shows (EXPOSURE_VIEWS). res: the last run's values at the points; shownView:
   // what the map shows now ({ id, values, scale, title, unit }).
   view: 'time', res: null, shownView: null,
+  // For irradiance: the sky's brightness over the dome (EXPOSURE_SKIES), and its patches (EXPOSURE_DOMES).
+  sky: 'perez', dome: 'tregenza',
   // To start with: results on, one time (the Time widget's), and Medium spacing.
   panel: false, on: true, flip: false, upOnly: false, summary: null, dateSpan: 'day', timeSpan: 'now', step: 10, spacing: 'medium', auto: true, picking: '',
   // Working state: the surface tested (for surfaceKey), the run going on (runKey, token), the
@@ -3776,7 +3778,7 @@ function exposureKeys() {
   // Irradiance also depends on the weather file. Back to time in sun, a run that also worked out
   // irradiance is still up to date.
   const irr = exposureWantsIrradiance();
-  return { surface, irr, run: irr ? `${run}|w:${site.epw.id}` : expo.doneKey.startsWith(`${run}|w:`) ? expo.doneKey : run };
+  return { surface, irr, run: irr ? `${run}|w:${site.epw.id}|${expo.sky}|${expo.dome}` : expo.doneKey.startsWith(`${run}|w:`) ? expo.doneKey : run };
 }
 
 // What Results can show. irr: needs a weather file; span: needs more than one time a day.
@@ -3841,7 +3843,7 @@ async function runExposure() {
   // Irradiance: a second run, from each patch of the sky dome, weighted by the radiation from it
   // over the period (the cumulative sky).
   const loc = { lat: S.lat, lon: S.lon, utcOffset: S.utcOffset, year: EPW_YEAR, north: S.north };
-  const patches = k.irr ? skyPatches(S.north) : [], share = dirs.length / (dirs.length + patches.length);
+  const patches = k.irr ? skyPatches(S.north, expo.dome) : [], share = dirs.length / (dirs.length + patches.length);
   const texel = Math.min(surface.spacing / 2, EXPOSURE_TEXEL * u), stop = () => token !== expo.token;
   const lit = await renderer.exposureRun({ dirs, texel, stop, progress: (f) => { expo.progress = f * share; syncExposureProgress(); } });
   if (!lit) return;
@@ -3849,7 +3851,7 @@ async function runExposure() {
   for (let i = 0; i < lit.length; i++) values[i] = (lit[i] * 100) / all;
   let direct = null, diffuse = null;
   if (k.irr) {
-    const epw = site.epw, sky = exposureSkyMatrix(times, (doy, hour) => epw.atDayOfYear(doy, hour), loc, patches);
+    const epw = site.epw, sky = exposureSkyMatrix(times, (doy, hour) => epw.atDayOfYear(doy, hour), loc, patches, expo.sky);
     const keep = patches.map((_, i) => i).filter((i) => sky.direct[i] > 0 || sky.diffuse[i] > 0);
     const got = keep.length ? await renderer.exposureRun({ dirs: keep.map((i) => patches[i].dir), weights: keep.map((i) => [sky.direct[i], sky.diffuse[i]]), texel, stop,
       progress: (f) => { expo.progress = share + f * (1 - share); syncExposureProgress(); } }) : { acc: new Float32Array(lit.length * 2) };
@@ -3866,7 +3868,7 @@ async function runExposure() {
   expo.fresh = expo.tab !== 'results';
   const n = surface.pos.length / 3, secs = (performance.now() - t0) / 1000;
   // The run's details (times, points, spacing, seconds): shown on the Analyse tab only.
-  done(expo.runInfo = `${times.length.toLocaleString()} ${times.length === 1 ? 'time' : 'times'}, the sun up at ${dirs.length.toLocaleString()}${k.irr ? ` · sky dome of ${patches.length}` : ''} · ${n.toLocaleString()} points${typeof expo.spacing === 'string' ? ` at ${fmtSpacing(surface.spacing * model.metresPerUnit)}` : ''} · ${secs < 10 ? secs.toFixed(1) : Math.round(secs)} s`);
+  done(expo.runInfo = `${times.length.toLocaleString()} ${times.length === 1 ? 'time' : 'times'}, the sun up at ${dirs.length.toLocaleString()}${k.irr ? ` · ${expo.sky === 'perez' ? 'Perez' : 'even'} sky of ${patches.length} patches` : ''} · ${n.toLocaleString()} points${typeof expo.spacing === 'string' ? ` at ${fmtSpacing(surface.spacing * model.metresPerUnit)}` : ''} · ${secs < 10 ? secs.toFixed(1) : Math.round(secs)} s`);
 }
 
 // Draw the view chosen from the last run's values, and its summary. Irradiance views share one scale
@@ -4115,6 +4117,8 @@ function syncExposurePanel() {
   $('exposureHoursOut').textContent = fmtRange(hours, fmtClock);
   $('exposureStep').value = String(expo.step);
   $('exposureSpacing').value = String(expo.spacing);
+  $('exposureSky').value = expo.sky;
+  $('exposureDome').value = expo.dome;
   $('exposureRadius').value = String(expo.radius);
   $('exposureAuto').checked = expo.auto;
   const going = expo.progress != null, ready = located && exposureChosen() && expo.on;
@@ -4282,6 +4286,10 @@ function bindExposurePanel() {
   $('exposureStep').innerHTML = EXPOSURE_STEPS.map((m) => `<option value="${m}">every ${m} min</option>`).join('');
   $('exposureSpacing').innerHTML = EXPOSURE_AUTO_SPACINGS.map((a) => `<option value="${a.id}">${a.label}</option>`).join('')
     + EXPOSURE_SPACINGS.map((m) => `<option value="${m}">${fmtMetres(m)}</option>`).join('');
+  $('exposureSky').innerHTML = EXPOSURE_SKIES.map((s) => `<option value="${s.id}">${s.label}</option>`).join('');
+  $('exposureDome').innerHTML = EXPOSURE_DOMES.map((d) => `<option value="${d.id}">${d.label}</option>`).join('');
+  $('exposureSky').addEventListener('change', (e) => setExposure({ sky: e.target.value }));
+  $('exposureDome').addEventListener('change', (e) => setExposure({ dome: e.target.value }));
   $('exposureStep').addEventListener('change', (e) => setExposure({ step: +e.target.value }));
   $('exposureSpacing').addEventListener('change', (e) => setExposure({ spacing: EXPOSURE_AUTO_SPACINGS.some((a) => a.id === e.target.value) ? e.target.value : +e.target.value }));
   $('exposureRadius').innerHTML = EXPOSURE_RADII.map((m) => `<option value="${m}">${m ? fmtMetres(m) : 'Anywhere'}</option>`).join('');
