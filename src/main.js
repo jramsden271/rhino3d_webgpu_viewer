@@ -1342,10 +1342,10 @@ function layerLook(i, specials = state.specials) {
 // Where a layer's colour comes from, in words: short for the colour button, long for its tooltip
 // and the inspector. look: from layerLook, or null for the display colour (Shaded view) of layer i.
 function lookSource(look, i) {
-  if (!look) return state.layerColor[model.layers[i].id] ? { short: 'Set in viewer', long: 'Display colour set in this viewer' }
+  if (!look) return state.layerColor[model.layers[i].id] ? { short: 'Set by user', long: 'Display colour set by the user' }
     : { short: 'From the file', long: 'The layer’s display colour in the file' };
   const f = look.from;
-  if (f.kind === 'set') return { short: 'Set in viewer', long: 'Colour set in this viewer' };
+  if (f.kind === 'set') return { short: 'Set by user', long: 'Colour set by the user' };
   if (f.kind === 'energy') return { short: 'From energy material', long: `From the energy material, ${f.energy.name}${f.file ? ', set in the file' : ''}` };
   if (f.kind === 'magic') return { short: 'From magic material', long: `From the ${SPECIAL[f.special].name} magic material’s energy material, ${f.energy.name}` };
   if (f.kind === 'file') return { short: 'From the file', long: f.name ? `From the file’s material “${f.name}”` : 'From the file’s material' };
@@ -1863,14 +1863,13 @@ function syncEnergyHint() {
   $('matEnergyProps').hidden = !props;
 }
 
-// A new energy material for the layers in the window (an undo step). Like a new magic material, it
-// starts from its own colour: a colour set in the viewer is cleared.
+// A new energy material for the layers in the window (an undo step). Its colour shows unless the
+// user has set one, which stays.
 function onEnergyEdit() {
   const L = model.layers, v = $('matEnergy').value;
   recordUndo(`Change energy material (${matWhat()})`);
   for (const i of matLayers) {
     if (v === 'auto') delete state.layerEnergy[L[i].id]; else state.layerEnergy[L[i].id] = v;
-    delete state.layerMat[L[i].id];
   }
   applyLayerMaterials();
   openMaterialDialog(matLayers);
@@ -1988,13 +1987,12 @@ function onMaterialEdit(e) {
     const rgb = hexRgb($('matColor').value);
     for (const i of matLayers) state.layerColor[L[i].id] = [...rgb];
   } else if (field === 'matSpecial') {
-    // A new magic material starts from its own colour: a colour set in the viewer is cleared.
+    // A new magic material; a colour set by the user stays.
     const v = $('matSpecial').value;
     let veg = false;
     for (const i of matLayers) {
       const id = L[i].id, wasVeg = layerSpecialId(i) === MAT_VEGETATION;
       if (v === 'auto') delete state.layerSpecial[id]; else state.layerSpecial[id] = +v;
-      delete state.layerMat[id];
       if (wasVeg !== (layerSpecialId(i) === MAT_VEGETATION)) veg = true;
     }
     // Foliage uses smoothed normals, which are built with the batches.

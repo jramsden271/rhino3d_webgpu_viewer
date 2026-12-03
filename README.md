@@ -381,7 +381,7 @@ uses: in Shaded (and Clay) view, the layer's **display colour**; in Rendered vie
 
 The colour shows where it comes from. In Rendered view that is the first of:
 
-1. **Set in viewer**: a colour you picked.
+1. **Set by user**: a colour you picked.
 2. **From energy material**: the energy material chosen for the layer.
 3. **From magic material**: with Auto, the magic material's own energy material (Magic on only).
 4. **From the file**: the layer's Rhino render material (its colour, or PBR base colour).
@@ -390,8 +390,8 @@ The colour shows where it comes from. In Rendered view that is the first of:
 
 In Shaded view it is the layer's display colour, from the file or set in the viewer. Click the
 colour to pick another; **↺** beside it, shown once you have picked one, puts back the colour
-the layer would otherwise have. A new magic or energy material starts from its own colour, so it
-clears a colour you picked. Transparency comes from a chosen energy material (glass), else the
+the layer would otherwise have. A colour you picked stays when you choose another magic or
+energy material. Transparency comes from a chosen energy material (glass), else the
 magic material (opaque, as its effect draws glass and water), else the Rhino material.
 
 As in Rhino, a layer setting changes only objects whose colour or material source is
