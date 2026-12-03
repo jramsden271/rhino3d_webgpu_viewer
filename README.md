@@ -653,6 +653,11 @@ spacing and seconds) under Analyse.
   Under the irradiance views: the area, the mean over it (weighted by area) and the highest value.
   Their scale (magma) runs from 0 to a round number above the highest total, shared by all,
   direct and diffuse so they compare.
+- **Under the cursor**: holding the mouse over the surfaces analysed shows a card with every value
+  the last run worked out at the nearest point (time in sun, and with irradiance all, direct,
+  diffuse and irradiation), the one Show picks in bold with its colour. The card is shared with the
+  other results under the cursor (Wind (CFD-lite), CFD maps), one section each, and stays out of the
+  way while the view is moved, something is being picked, or walking or driving.
 - **Sky** and **Sky dome** (on Analyse) set how irradiance is worked out. Sky: Perez
   (all-weather, the default) or Even (isotropic); see below. Sky dome: 145 patches (Tregenza, the
   default) or 577 (Reinhart). The sun is counted at the centre of the patch it is in, within about
@@ -704,6 +709,9 @@ do not feed the thermal comfort figures yet.
   1.5 m up with nothing there (below 1 sheltered, above 1 where buildings speed it up: round corners and
   through gaps), or the **wind speed** in m/s: the speed ratio times the wind out in the open on the
   site, 1.5 m up (see Site terrain). The speed ratio does not depend on the wind's speed, so a change of speed needs no new run.
+- **Under the cursor**: holding the mouse over the map shows the speed ratio there and, with a wind
+  speed, the speed in m/s (the one Show picks in bold with its colour), in the same card as the
+  other results under the cursor. Walls, where the map is not drawn, show nothing.
 - **Run** works it out; the map fills in as it goes, settling, then averaging. A change to the wind's
   direction, the resolution, the terrain or the model (hidden objects and layers too) marks the results out of
   date: run again. They are not kept: they go when the model closes.

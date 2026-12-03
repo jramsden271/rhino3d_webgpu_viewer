@@ -15,7 +15,7 @@ import { SOLARCAL_POSTURES, UTCI_CATEGORIES, UTCI_WIND_MIN, openGroundView, skyL
 import { ColourScales } from './colourscales.js';
 import { RESULT_PARSERS, cfdMapFind, cfdMapValueAt, cfdMapValues, cfdMapVertices, parseResultsFile, resultParsersFor, streamlineVertices } from './results.js';
 import { Meshes } from './mesh.js';
-import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureMeshes, exposurePointEstimate, exposureAreaStats, exposureSkyMatrix, skyPatches, EXPOSURE_DOMES, EXPOSURE_SKIES, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
+import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureMeshes, exposurePointEstimate, exposurePointIndex, exposureAreaStats, exposureSkyMatrix, skyPatches, EXPOSURE_DOMES, EXPOSURE_SKIES, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
 import { Camera, movementRules } from './camera.js';
 import { ChoiceList, ToolbarMenu } from './toolmenu.js';
 import { RowSelection } from './listselect.js';
@@ -27,6 +27,7 @@ import { Widgets } from './widgets.js';
 import { PERSON_COLOUR, PERSON_HEIGHT, personGeometry } from './person.js';
 import { createWindTool } from './wind.js';
 import { createMeasureTool } from './measure.js';
+import { createHover } from './hover.js';
 import { drawSkyView, skyFaces, skyViewFactors, skyViewPoint, surroundingPoints, surroundingsView } from './skyview.js';
 
 const $ = (id) => document.getElementById(id);
@@ -404,6 +405,7 @@ const flowing = () => !!(model && state.animations && state.streamlines.on && st
 // The water's clock, stopped while Animations is off, and when the last frame was drawn.
 const anim = { time: 0, last: performance.now(), drawn: 0 };
 let lastFrame = null; // the last frame drawn in full (frameState), drawn again with the streamlines moved on
+let hoverView = null; // the view the readout under the cursor was last read for (see loop)
 const ANIM_FRAME = 30; // ms between frames drawn only for the animations: about 30 a second, as they need no more
 
 function loop() {
@@ -441,6 +443,9 @@ function loop() {
     if (thumb.take) { thumb.take = false; captureThumb(); } // the frame can only be read before this task ends
     if (state.devMode) diagFrame(t);
     positionInspector(); positionPersonCard(); measureTool?.position(); positionWithinRing(); syncCompass();
+    const vp = lastFrame.viewProj;
+    if (hover && vp && hoverView && vp.some((x, i) => x !== hoverView[i])) hover.refresh();
+    hoverView = vp ? Array.from(vp) : null;
     if (comfortShown()) checkSunlight();
     if (comfortShown() || state.skyView.panel) checkSkyView();
     if (comfortShown()) checkSurroundings();
@@ -3426,7 +3431,7 @@ function toggleMapPanel() {
 function setMapsOn(on) {
   state.maps.on = on;
   syncMaps();
-  hideMapHover();
+  hover?.refresh();
   saveViewState();
   redraw();
 }
@@ -3467,7 +3472,7 @@ function pickMap(value) {
   for (const x of M.list) if (x === m) M.off.delete(x.key); else M.off.add(x.key);
   M.picked[m.key] = value.slice(bar + 1);
   showMapResult(i);
-  syncMaps(); hideMapHover(); saveViewState(); redraw();
+  syncMaps(); hover?.refresh(); saveViewState(); redraw();
 }
 
 function syncMaps() {
@@ -3497,53 +3502,38 @@ function setColourScale(metric, id) {
   redraw();
 }
 
-// The panel that follows the mouse over a map, with what the map holds there.
-let mapHoverAt = null, mapHoverRead = null, mapHoverBusy = false;
-function hideMapHover() { mapHoverAt = null; $('mapHover').hidden = true; }
-
-function mapHoverMove(e) {
-  const shown = model && state.maps.on && state.maps.list.some((m) => !state.maps.off.has(m.key));
-  if (!shown || moving() || drag || pointers.size) { hideMapHover(); return; }
-  mapHoverAt = { clientX: e.clientX, clientY: e.clientY };
-  placeMapHover();
-  if (!mapHoverBusy) readMapHover();
-}
-
-function placeMapHover() {
-  const el = $('mapHover'), gap = 16, { clientX: x, clientY: y } = mapHoverAt;
-  el.style.left = `${x + gap + el.offsetWidth > innerWidth ? x - gap - el.offsetWidth : x + gap}px`;
-  el.style.top = `${y + gap + el.offsetHeight > innerHeight ? y - gap - el.offsetHeight : y + gap}px`;
-}
-
-async function readMapHover() {
-  mapHoverBusy = true;
-  try {
-    // One read at a time, then the latest place the mouse has moved to, if it has.
-    while (mapHoverAt && mapHoverAt !== mapHoverRead) {
-      mapHoverRead = mapHoverAt;
-      const s = frameState();
-      s.pickMaps = true;
-      const h = await renderer.pick(...toDevice(mapHoverRead), camera.viewProj(), s);
-      if (!mapHoverAt) break;
-      showMapHover(h);
-      placeMapHover();
-    }
-  } finally { mapHoverBusy = false; }
-}
-
-function showMapHover(h) {
-  const el = $('mapHover'), m = h && h.map !== undefined ? state.maps.list[h.map] : null;
+// The CFD maps' part of the readout under the cursor (see bindHover): every result of the map
+// there, the one shown in bold with its colour, and its band (such as the Lawson criteria).
+function readMapAt(h) {
+  const m = h.map !== undefined ? state.maps.list[h.map] : null;
   const f = m && cfdMapFind(m.map, (h.p[0] + model.origin[0]) * model.metresPerUnit, (h.p[1] + model.origin[1]) * model.metresPerUnit, (h.p[2] + model.origin[2]) * model.metresPerUnit - state.maps.z);
-  if (!f) { el.hidden = true; return; }
+  if (!f) return null;
   const picked = pickedResult(m), num = (v) => v.toFixed(Math.abs(v) < 10 ? 2 : 1);
+  let band = null;
   const rows = m.map.results.map((r) => {
-    const v = cfdMapValueAt(r, f), scale = resultScale(r), unit = resultUnit(r);
-    return { on: r === picked, label: r === picked && !Number.isNaN(v) ? ColourScales.label(scale, v) : null,
-      html: `<div class="row${r === picked ? ' on' : ''}"><i style="background:${Number.isNaN(v) ? 'transparent' : ColourScales.css(scale, v)}"></i><span>${escapeHtml(r.name)}</span><b>${Number.isNaN(v) ? 'no data' : `${num(v)}${unit ? ` ${escapeHtml(unit)}` : ''}`}</b></div>` };
+    const v = cfdMapValueAt(r, f), scale = resultScale(r), unit = resultUnit(r), ok = !Number.isNaN(v);
+    if (r === picked && ok) band = ColourScales.label(scale, v);
+    return { label: r.name, value: ok ? `${num(v)}${unit ? ` ${unit}` : ''}` : null, swatch: ok ? ColourScales.css(scale, v) : null, on: r === picked };
   });
-  const band = rows.find((r) => r.label)?.label;
-  setHtml(el, `<div class="head">${escapeHtml(m.map.name)}</div>${rows.map((r) => r.html).join('')}${band ? `<div class="band">${escapeHtml(picked.name)}: ${escapeHtml(band)}</div>` : ''}`);
-  el.hidden = false;
+  return { title: m.map.name, rows, foot: band ? `${picked.name}: ${band}` : null };
+}
+
+// Readouts under the cursor (hover.js): one card, with what each widget's results hold at the
+// surface under the mouse. Quiet while the view is moved, something is picked, or walking or driving.
+var hover = null; // var: refreshes may come before bindHover runs
+function bindHover() {
+  hover = createHover({ canvas, el: $('hoverCard'), setHtml, escapeHtml,
+    pick: (at, { maps }) => {
+      if (!model) return Promise.resolve(null);
+      const s = frameState();
+      s.pickMaps = maps;
+      return renderer.pick(...toDevice(at), camera.viewProj(), s);
+    },
+    quiet: () => !model || moving() || !!drag || pointers.size > 0 || choosingStart() || !!expo.picking || !!state.person.placing || !!measureTool.state.picking,
+  });
+  hover.add('exposure', { order: 10, live: () => !!(expo.on && expo.shown && expo.res), read: readExposureAt });
+  hover.add('wind', { order: 20, live: () => windTool.shown(), read: (h) => (h.id !== undefined ? windTool.readAt(h.p) : null) });
+  hover.add('maps', { order: 30, maps: true, live: () => !!model && state.maps.on && state.maps.list.some((m) => !state.maps.off.has(m.key)), read: readMapAt });
 }
 
 function bindMapPanel() {
@@ -3554,8 +3544,6 @@ function bindMapPanel() {
   for (const id of ['mapLegends', 'streamlineLegend']) {
     $(id).addEventListener('change', (e) => { if (e.target.dataset.metric) setColourScale(e.target.dataset.metric, e.target.value); });
   }
-  canvas.addEventListener('pointermove', mapHoverMove);
-  canvas.addEventListener('pointerleave', hideMapHover);
 }
 
 function bindStreamlinesPanel() {
@@ -3896,6 +3884,7 @@ function showExposureView() {
   }
   renderer.setExposureMap(expo.surface, expo.shownView.values, ColourScales.ramp(expo.shownView.scale));
   redraw();
+  hover?.refresh();
 }
 
 // The view the map can show from results r: time in sun until a run with irradiance comes in.
@@ -3906,6 +3895,30 @@ function setExposureView(view) {
   showExposureView();
   syncExposurePanel();
   checkExposure();
+}
+
+// Sun exposure's part of the readout under the cursor (see bindHover): every value the last run
+// worked out at the results point nearest the surface there, the one shown in bold with its colour.
+// Only on the objects analysed. The points are indexed once for each surface tested.
+function readExposureAt(h) {
+  const r = expo.res, sf = expo.surface, o = h.id !== undefined ? model.objects[h.id] : null;
+  if (!r || !sf || sf.error || !o || objectOff(h.id) || !exposureWant()(o, h.id)) return null;
+  const reach = 1.5 * sf.spacing;
+  if (expo.index?.surface !== sf) expo.index = { surface: sf, find: exposurePointIndex(sf, reach) };
+  const v = expo.index.find.nearest(h.p, reach);
+  if (v < 0) return null;
+  const sv = expo.shownView, rows = [], fmt = (x) => (x >= 100 ? Math.round(x).toLocaleString() : x.toFixed(x >= 10 ? 1 : 2));
+  const row = (id, value) => rows.push({ label: EXPOSURE_VIEWS.find((x) => x.id === id).label.replace(/ \(.*\)$/, ''), value, on: sv?.id === id,
+    swatch: sv?.id === id ? ColourScales.css(sv.scale, sv.values[v]) : null });
+  row('time', `${Math.round(Math.min(100, r.pct[v]))} %`);
+  if (r.direct) {
+    const total = r.direct[v] + r.diffuse[v];
+    row('total', `${fmt(total)} W/m²`);
+    row('direct', `${fmt(r.direct[v])} W/m²`);
+    row('diffuse', `${fmt(r.diffuse[v])} W/m²`);
+    if (expo.timeSpan !== 'now') row('irradiation', `${fmt((total * r.periodHours) / 1000)} kWh/m²`);
+  }
+  return { title: 'Sun exposure', rows, foot: r.direct ? 'Irradiance: the mean over the times tested' : null };
 }
 
 function stopExposure() {
@@ -3921,11 +3934,12 @@ function resetExposure() {
   clearTimeout(expo.timer);
   if (exposureBound) $('exposureLayerFilter').value = '';
   expo.token++;
-  Object.assign(expo, { layers: [], objects: [], fresh: false, res: null, shownView: null, centre: null, summary: null, surface: null, surfaceKey: '', runKey: '', doneKey: '', pendingKey: '', stoppedKey: '', progress: null, status: '', shown: false, stale: false });
+  Object.assign(expo, { layers: [], objects: [], fresh: false, index: null, res: null, shownView: null, centre: null, summary: null, surface: null, surfaceKey: '', runKey: '', doneKey: '', pendingKey: '', stoppedKey: '', progress: null, status: '', shown: false, stale: false });
   setExposurePicking(false);
   renderer.setExposurePoints(null);
   renderer.setExposureMap(null);
   syncExposurePanel();
+  hover?.refresh();
 }
 
 // The layers that hold surfaces (meshes, polysurfaces and the like, or block instances), with how
@@ -4050,6 +4064,7 @@ function setExposure(changes) {
   syncExposurePanel();
   checkExposure();
   redraw();
+  hover?.refresh();
 }
 
 function toggleExposurePanel() {
@@ -4204,6 +4219,7 @@ var windTool = createWindTool({ // var: the hooks below may run before this line
   whenText: () => `${dayName(state.sun.doy)} ${fmtHour(state.sun.hour)}`,
   redraw, setHtml, colourLegendHtml, setColourScale, openAttachDialog,
   setToolOpen: (open) => toolsList?.setOpen('wind', open),
+  hoverRefresh: () => hover?.refresh(),
 });
 
 // The Measure widget (measure.js). Picking uses the marker that shows where a person would be placed.
@@ -7198,6 +7214,7 @@ function bindUi() {
   bindSkyViewPanel();
   bindMrtPanel();
   bindPersonPanel();
+  bindHover();
   window.addEventListener('keydown', onKey);
   const setShift = (on) => { if (shiftDown !== on) { shiftDown = on; syncWalkPanel(); } };
   window.addEventListener('keydown', (e) => { if (e.key === 'Shift') setShift(true); });
