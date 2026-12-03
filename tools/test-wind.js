@@ -2,7 +2,7 @@
 // (the solver itself runs on the GPU and is checked in the browser):
 //   node tools/test-wind.js
 
-const { windGrid, windInlet, windVoxels, windVoxelShell, windMapTops, windMapMesh, compass16, windOpen, WIND_TERRAINS, WIND_PEDESTRIAN } = require('../src/wind.js');
+const { windGrid, windInlet, windVoxels, windVoxelShell, windMapTops, windMapMesh, windColumnAt, compass16, windOpen, WIND_TERRAINS, WIND_PEDESTRIAN } = require('../src/wind.js');
 
 let failures = 0;
 const check = (ok, msg) => { if (!ok) { failures++; console.log(`  FAIL ${msg}`); } };
@@ -114,3 +114,16 @@ for (const from of [0, 90, 225, 270]) {
   check(none.filter(Number.isFinite).length === 6 && none.every((z, c) => Number.isFinite(z) === (c % 4 < 2)), 'nothing beyond the model, the floor within it');
 }
 
+// The column under a point, for the readout under the cursor: each column's centre (as the map draws
+// it) is in that column, at any wind direction; off the grid, none.
+for (const from of [0, 90, 225, 300]) {
+  const G = windGrid({ mn: [0, 0, 0], mx: [100, 60, 20], from, north: 90, mpu: 1, cells: 2e5 });
+  let ok = true;
+  for (let j = 0; j < G.ny; j += 3) for (let i = 0; i < G.nx; i += 3) {
+    const s = G.s0 + (i + 0.5) * G.cell, t = G.t0 + (j + 0.5) * G.cell;
+    if (windColumnAt(G, G.dir[0] * s + G.left[0] * t, G.dir[1] * s + G.left[1] * t) !== i + G.nx * j) ok = false;
+  }
+  check(ok, `from ${from}: each column's centre is in it`);
+  const s = G.s0 - G.cell, t = G.t0 + G.cell;
+  check(windColumnAt(G, G.dir[0] * s + G.left[0] * t, G.dir[1] * s + G.left[1] * t) === -1, `from ${from}: none upwind of the grid`);
+}
