@@ -8,6 +8,7 @@
 
 import { V3 } from './math.js';
 import { MAT_VEGETATION, matchLayer } from './materials.js';
+import { ENERGY_USER_TEXT } from './energymaterials.js';
 import { hatchMesh } from './hatch.js';
 import { addMagicLayers, magicFlat, magicMeshes, magicPlacement, magicSource } from './magicblocks.js';
 
@@ -31,6 +32,8 @@ export const STRAY_RADIUS_M = 50_000;
 export const HATCH = { LIFT_M: 0.003, LIFT_STEP_M: 0.001, LIFT_STEPS: 8 };
 export const enumName = (e) => (e && e.constructor ? e.constructor.name.replace(/^[A-Za-z]+_/, '') : String(e));
 const rgbOf = (c) => [c.r / 255, c.g / 255, c.b / 255];
+// One user text value of a layer or object, or '' (none, or a rhino3dm without user text).
+const userString = (x, key) => { try { return x.getUserString(key) || ''; } catch (e) { return ''; } };
 
 // ---------------------------------------------------------------------------------------------
 // Batch accumulation
@@ -416,7 +419,7 @@ export async function extractScene(rhino, doc, onProgress, originOverride = null
   for (let i = 0; i < layerTable.count; i++) {
     const l = layerTable.get(i);
     layers.push({ index: i, id: l.id, parentId: l.parentLayerId, name: l.name, fullPath: l.fullPath, rgb: rgbOf(l.color),
-      visible: l.visible, material: l.renderMaterialIndex, count: 0 });
+      visible: l.visible, material: l.renderMaterialIndex, count: 0, energyMaterial: userString(l, ENERGY_USER_TEXT) });
     layerById.set(l.id, i);
   }
   for (const l of layers) l.parent = layerById.has(l.parentId) ? layerById.get(l.parentId) : -1;

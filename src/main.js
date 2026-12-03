@@ -2,7 +2,7 @@
 
 import { M4, V3 } from './math.js';
 import { MATERIAL_RULES, MAT_VEGETATION, MAT_WATER, SPECIAL, matchLayer } from './materials.js';
-import { ENERGY_DEFAULT, ENERGY_GROUPS, ENERGY_MATERIALS, MAGIC_ENERGY, energyMaterial, isEnergyMaterial } from './energymaterials.js';
+import { ENERGY_DEFAULT, ENERGY_GROUPS, ENERGY_MATERIALS, ENERGY_USER_TEXT, MAGIC_ENERGY, energyMaterial, isEnergyMaterial } from './energymaterials.js';
 import { MAGIC_BLOCKS, MAGIC_BY_ID, MAGIC_PARENT_LAYER, magicMeshes } from './magicblocks.js';
 import { METRES_PER_UNIT, STRAY_RADIUS_M, SUB_SOURCES, blockTable, buildBatches, enumName, extractModel, extractScene, findStrays, mergeScenes, mulRM, pictureSurfaces } from './extract.js';
 import { Dialog } from './dialog.js';
@@ -888,7 +888,7 @@ function buildLayerTree() {
       const sw = row.querySelector('.swatch'), isMat = showsMaterial(), id = model.layers[i].id;
       sw.style.background = isMat ? lookBackground(layerLook(i)) : rgbHex(layerDisplayRgb(i));
       // Ring: set in the viewer ("Always off" alone does not count).
-      sw.classList.toggle('edited', isMat ? !!state.layerMat[id] || !!state.layerSpecial[id] : !!state.layerColor[id]);
+      sw.classList.toggle('edited', isMat ? !!state.layerMat[id] || !!state.layerSpecial[id] || !!state.layerEnergy[id] : !!state.layerColor[id]);
       sw.title = isMat ? 'Material for this layer (Rendered view): double-click or right-click the row to edit' : 'Display colour for this layer (Shaded view): double-click or right-click the row to edit';
       // Magic material hint, in Rendered view.
       const tag = row.querySelector('.layer-special'), info = isMat && state.specials ? layerSpecialInfo(i) : { id: 0 };
@@ -1252,12 +1252,13 @@ function bindLayerMenu() {
 // Changes made in the viewer
 //
 // state.layerColor: layer id -> display colour (sRGB 0..1), used in Shaded view.
-// state.layerMat: layer id -> { rgb, alpha, gloss }, the layer's material properties as set in
-//   the viewer, used in Rendered view.
+// state.layerMat: layer id -> { rgb }, the layer's colour as set in the viewer, used in Rendered
+//   view; it comes before the colour of its energy, magic or file material (see layerLook).
 // state.layerSpecial: layer id -> magic material (materials.js id, 0 = always off), as chosen
 //   in the viewer; layers not listed are Auto (matched by name).
 // state.layerEnergy: layer id -> energy material (energymaterials.js id), as chosen in the viewer;
-//   layers not listed are Auto (from their magic material, else the default).
+//   layers not listed are Auto (from the file's layer user text, else their magic material, else
+//   the default).
 // They follow Rhino's rules: they change only objects whose colour or material comes from that
 // layer. state.objEdits: object key -> changed attributes ({ cs, oc, ms, mi, layer }, see resolveLook
 // in extract.js). state.blockSub: block definition id -> its sub-element setting (see Blocks).
@@ -1295,26 +1296,60 @@ function layerSpecialInfo(i) {
 const layerSpecialId = (i) => layerSpecialInfo(i).id;
 
 // A layer's energy material (what its surfaces are made of, for heat and light: energymaterials.js):
-// { id, auto (not chosen in the viewer), from: 'set', 'magic' (its magic material's own, whether or
-// not magic materials are shown) or 'default', magic (the magic material id) }. layerEnergy gives
-// the material itself, for the calculations.
+// { id, auto (not chosen in the viewer), from: 'set', 'file' (the layer's EnergyMaterial user text,
+// as this viewer's .3dm copies write it), 'magic' (its magic material's own, whether or not magic
+// materials are shown) or 'default', magic (the magic material id) }. layerEnergy gives the material
+// itself, for the calculations; objectEnergy an object's (see there).
 function layerEnergyInfo(i) {
   const l = model.layers[i], set = l ? state.layerEnergy[l.id] : undefined, magic = l ? layerSpecialId(i) : 0;
   if (set !== undefined) return { id: set, auto: false, from: 'set', magic };
+  if (l && isEnergyMaterial(l.energyMaterial)) return { id: l.energyMaterial, auto: true, from: 'file', magic };
   return MAGIC_ENERGY[magic] ? { id: MAGIC_ENERGY[magic], auto: true, from: 'magic', magic } : { id: ENERGY_DEFAULT, auto: true, from: 'default', magic };
 }
 const layerEnergy = (i) => energyMaterial(layerEnergyInfo(i).id);
+// An object's energy material: that of the layer its material comes from (its own layer's, or the
+// enclosing block instance's for "by parent"), else, when it has a material of its own, its own layer's.
+function objectEnergy(o) {
+  const L = o.look && o.look.mLayer >= 0 ? o.look.mLayer : o.layer;
+  return model.layers[L] ? layerEnergy(L) : null;
+}
 
-// What a layer's material looks like in Rendered mode, for its swatch and as the dialog's
-// starting point. special: the magic material shown (0 when the Magic button is off).
-function layerLook(i) {
-  const l = model.layers[i], set = layerMaterialFor(i), special = state.specials ? layerSpecialId(i) : 0;
+// A layer's look in Rendered view, for the renderer, its swatch and the layer window. The colour is
+// the first of: the colour set in the viewer; the energy material's, when one is chosen (in the
+// viewer, or in the file's user text); the magic material's own energy material's (when magic
+// materials are shown); the file's render material's; the plain model off-white (Rhino's default
+// material). A magic material's effect varies around it. Opacity: a chosen energy material's, else
+// opaque under a magic material (its effect draws glass and water), else the file material's.
+// Gloss: that of the energy material whose colour is used, else matte.
+// special: the magic material shown (0 when the Magic button is off). override: the colour set in
+// the viewer, or null. from: where the colour comes from (see lookSource).
+function layerLook(i, specials = state.specials) {
+  const l = model.layers[i], override = layerMaterialFor(i)?.rgb || null, special = specials ? layerSpecialId(i) : 0;
+  const info = layerEnergyInfo(i), chosen = info.from === 'set' || info.from === 'file' ? energyMaterial(info.id) : null;
+  const magic = !chosen && special && MAGIC_ENERGY[special] ? energyMaterial(MAGIC_ENERGY[special]) : null;
+  const shown = chosen || magic, fileMat = l.material >= 0 && model.materials[l.material];
   return {
-    rgb: set?.rgb || (special ? SPECIAL[special].rgb : l.materialRgb),
-    alpha: set ? set.alpha : special ? 1 : l.materialAlpha,
-    gloss: set ? set.gloss : 0,
+    rgb: override || shown?.render.rgb || l.materialRgb,
+    alpha: chosen ? chosen.render.opacity : special ? 1 : l.materialAlpha,
+    gloss: shown ? shown.render.gloss : 0,
     special,
+    override,
+    from: override ? { kind: 'set' } : chosen ? { kind: 'energy', energy: chosen, file: info.from === 'file' }
+      : magic ? { kind: 'magic', energy: magic, special } : fileMat ? { kind: 'file', name: l.materialName } : { kind: 'default' },
   };
+}
+
+// Where a layer's colour comes from, in words: short for the colour button, long for its tooltip
+// and the inspector. look: from layerLook, or null for the display colour (Shaded view) of layer i.
+function lookSource(look, i) {
+  if (!look) return state.layerColor[model.layers[i].id] ? { short: 'Set in viewer', long: 'Display colour set in this viewer' }
+    : { short: 'From the file', long: 'The layer’s display colour in the file' };
+  const f = look.from;
+  if (f.kind === 'set') return { short: 'Set in viewer', long: 'Colour set in this viewer' };
+  if (f.kind === 'energy') return { short: 'From energy material', long: `From the energy material, ${f.energy.name}${f.file ? ', set in the file' : ''}` };
+  if (f.kind === 'magic') return { short: 'From magic material', long: `From the ${SPECIAL[f.special].name} magic material’s energy material, ${f.energy.name}` };
+  if (f.kind === 'file') return { short: 'From the file', long: f.name ? `From the file’s material “${f.name}”` : 'From the file’s material' };
+  return { short: 'Default', long: 'No material in the file: the plain model colour' };
 }
 
 // Swatch background for a layer's material: two tones when the magic material varies.
@@ -1398,7 +1433,9 @@ function applyLayerMaterials(save = true) {
   if (!model) return;
   bumpModel('appearance');
   model.specialOf = layerSpecialId;
-  renderer.setMaterialRules(state.specials, layerMaterialFor,
+  // Each layer's look, worked out once here (every layer change comes through here).
+  const looks = model.layers.map((_, i) => layerLook(i));
+  renderer.setMaterialRules(state.specials, (i) => looks[i] || null,
     (i) => (model.layers[i] && state.layerColor[model.layers[i].id]) || null, layerSpecialId);
   buildLayerTree.refresh?.();
   renderFileInfo();
@@ -1631,12 +1668,15 @@ function loadEdits() {
   const known = (o) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => ids.has(k)));
   Object.assign(state, NO_EDITS(), { layerMat: known(e.layerMat), layerColor: known(e.layerColor), layerSpecial: known(e.layerSpecial),
     layerEnergy: Object.fromEntries(Object.entries(known(e.layerEnergy)).filter(([, v]) => isEnergyMaterial(v))) });
-  // Older saves kept the type with the material: 0 (plain colour) meant no magic material.
   for (const [id, m] of Object.entries(state.layerMat)) {
-    if (m.type === undefined) continue;
-    const t = Math.round(Math.abs(m.type));
-    if (!(id in state.layerSpecial)) state.layerSpecial[id] = t;
-    state.layerMat[id] = t === MAT_WATER ? { alpha: m.alpha, gloss: m.gloss } : { rgb: m.rgb, alpha: m.alpha, gloss: m.gloss };
+    // Older saves kept the type with the material: 0 (plain colour) meant no magic material.
+    if (m.type !== undefined) {
+      const t = Math.round(Math.abs(m.type));
+      if (!(id in state.layerSpecial)) state.layerSpecial[id] = t;
+      if (t === MAT_WATER) delete m.rgb;
+    }
+    // Gloss and transparency were once set in the viewer too: only the colour is kept.
+    if (Array.isArray(m.rgb)) state.layerMat[id] = { rgb: m.rgb }; else delete state.layerMat[id];
   }
   for (const [id, set] of Object.entries(e.blockSub || {})) if (model.blocks.has(id) && SUB_SOURCES[set]) state.blockSub[id] = set;
   for (const [id, set] of Object.entries(e.blockMagic || {})) if (model.blocks.has(id) && MAGIC_BY_ID[set?.id]) state.blockMagic[id] = set;
@@ -1775,7 +1815,7 @@ function openMaterialDialog(layers, anchor) {
   $('matPath').textContent = one ? (one.fullPath.includes('::') ? one.fullPath : '')
     : names.slice(0, 4).join(', ') + (names.length > 4 ? ` and ${names.length - 4} more` : '');
   $('matTitle').title = one ? one.fullPath : names.join(', ');
-  for (const id of ['matSpecialRow', 'matSpecialHint', 'matGlossRow', 'matAlphaRow']) $(id).hidden = !isMat;
+  for (const id of ['matSpecialRow', 'matSpecialHint']) $(id).hidden = !isMat;
   const sel = $('matSpecial');
   sel.querySelector('option[value=""]')?.remove();
   if (isMat) {
@@ -1783,15 +1823,11 @@ function openMaterialDialog(layers, anchor) {
     matMixed = {
       matSpecial: special === undefined,
       matColor: matSame((i) => rgbHex(layerLook(i).rgb)) === undefined,
-      matGloss: matSame((i) => layerLook(i).gloss) === undefined,
-      matAlpha: matSame((i) => layerLook(i).alpha) === undefined,
     };
     if (matMixed.matSpecial) sel.insertAdjacentHTML('afterbegin', '<option value="" disabled>Mixed</option>');
     sel.value = special ?? '';
     const look = layerLook(first);
     $('matColor').value = rgbHex(look.rgb);
-    $('matGloss').value = look.gloss;
-    $('matAlpha').value = 1 - look.alpha;
     $('matReset').hidden = !layers.some((i) => editedMaterialLayers().has(L[i].id) || state.layerEnergy[L[i].id]);
   } else {
     matMixed = { matColor: matSame((i) => rgbHex(layerDisplayRgb(i))) === undefined };
@@ -1827,12 +1863,16 @@ function syncEnergyHint() {
   $('matEnergyProps').hidden = !props;
 }
 
-// A new energy material for the layers in the window (an undo step). Nothing is drawn differently.
+// A new energy material for the layers in the window (an undo step). Like a new magic material, it
+// starts from its own colour: a colour set in the viewer is cleared.
 function onEnergyEdit() {
   const L = model.layers, v = $('matEnergy').value;
   recordUndo(`Change energy material (${matWhat()})`);
-  for (const i of matLayers) { if (v === 'auto') delete state.layerEnergy[L[i].id]; else state.layerEnergy[L[i].id] = v; }
-  saveEdits();
+  for (const i of matLayers) {
+    if (v === 'auto') delete state.layerEnergy[L[i].id]; else state.layerEnergy[L[i].id] = v;
+    delete state.layerMat[L[i].id];
+  }
+  applyLayerMaterials();
   openMaterialDialog(matLayers);
   if (state.sel.ids.length) showInspector();
 }
@@ -1901,15 +1941,12 @@ function syncMaterialDialog() {
   };
   const differ = matMixed.matColor ? ' The colours differ; picking one sets it on all of them.' : '';
   if (isMat) {
-    const first = matLayers[0], info = layerSpecialInfo(first), look = layerLook(first), name = info.id ? SPECIAL[info.id].name : '';
+    const first = matLayers[0], info = layerSpecialInfo(first), name = info.id ? SPECIAL[info.id].name : '';
     const off = !state.specials && matLayers.some((i) => layerSpecialId(i)) ? ' Magic materials are off (Magic in the render mode menu).' : '';
     if (one) {
-      // The magic material and why; then where the colour comes from.
-      const l = L[first];
+      // The magic material and why.
       $('matSpecialHint').textContent = (info.auto ? (info.id ? `Auto: ${name}. ` : '') : '') + specialReason(info) + off;
-      $('matSource').textContent = 'Render material, used in Rendered view. ' + (state.layerMat[l.id] ? 'Set in this viewer.'
-        : look.special ? `Colour: the ${name} default.`
-        : l.materialName ? `From the file's material “${l.materialName}”.` : 'No material in the file (default).');
+      $('matSource').textContent = 'Material: its look in Rendered view, and what it is made of.';
     } else {
       // With Auto, each layer has its own match.
       const ids = matLayers.map(layerSpecialId), names = [...new Set(ids.filter(Boolean).map((id) => SPECIAL[id].name))];
@@ -1918,18 +1955,22 @@ function syncMaterialDialog() {
         : !info.auto ? (info.id ? `${name} on all ${n}, chosen in this viewer.` : 'Turned off in this viewer.')
         : !matched ? 'Auto: none of these layers match a magic material.'
         : `Auto: ${names.join(', ')} on ${matched === n ? `all ${n}` : `${matched} of ${n}`}.`) + off;
-      $('matSource').textContent = 'Render material, used in Rendered view. ' + (setHere((id) => state.layerMat[id]) || 'From the file.') + differ;
+      $('matSource').textContent = 'Material: its look in Rendered view, and what it is made of.' + differ;
     }
-    const tones = matLayers.some((i) => { const s = layerLook(i).special; return s && SPECIAL[s].tones; });
-    $('matColorLabel').textContent = tones ? 'Base colour' : 'Colour';
-    $('matColorRow').title = tones ? 'A magic material varies around this colour; any colour keeps the variation.' : '';
   } else {
     $('matSource').textContent = 'Display colour, used in Shaded view. ' + (setHere((id) => state.layerColor[id]) || 'From the file.') + differ;
-    $('matColorLabel').textContent = 'Colour';
-    $('matColorRow').title = '';
   }
-  $('matAlphaOut').textContent = matMixed.matAlpha ? 'Mixed' : Math.round($('matAlpha').value * 100) + '%';
-  $('matGlossOut').textContent = matMixed.matGloss ? 'Mixed' : Math.round($('matGloss').value * 100) + '%';
+  // The colour button: the colour and where it comes from; ↺ when it is set in the viewer.
+  const sources = matLayers.map((i) => lookSource(isMat ? layerLook(i) : null, i)), src = sources[0];
+  const srcSame = new Set(sources.map((x) => x.short)).size === 1, colours = [...new Set(matLayers.map((i) => rgbHex(isMat ? layerLook(i).rgb : layerDisplayRgb(i))))];
+  $('matColorChip').style.background = colours.length > 1 ? `linear-gradient(135deg, ${colours[0]} 50%, ${colours[1]} 50%)` : colours[0];
+  $('matColorFrom').textContent = colours.length > 1 ? (srcSame ? `Mixed · ${src.short.toLowerCase()}` : 'Mixed') : srcSame ? src.short : 'Mixed sources';
+  const tones = isMat && matLayers.some((i) => { const s = layerLook(i).special; return s && SPECIAL[s].tones; });
+  $('matColorLabel').textContent = tones ? 'Base colour' : 'Colour';
+  const tonesNote = tones ? ' A magic material varies around this colour; any colour keeps the variation.' : '';
+  $('matColorPick').title = (one || srcSame ? src.long + '.' : 'The colours come from different places.') + ' Click to set a colour.' + tonesNote;
+  $('matColorReset').hidden = !matLayers.some((i) => (isMat ? state.layerMat[L[i].id] : state.layerColor[L[i].id]));
+  $('matColorReset').title = isMat ? 'Reset: use the colour of the energy, magic or file material' : 'Reset: use the layer’s colour in the file';
   const own = matLayers.flatMap((i) => objectsNotFollowingLayer(i, matKind));
   const what = isMat ? 'material' : 'colour', many = own.length > 1;
   $('matOwn').innerHTML = own.length
@@ -1941,35 +1982,27 @@ function syncMaterialDialog() {
 // so each layer keeps its other settings.
 function onMaterialEdit(e) {
   const L = model.layers, field = e?.target.id || '';
-  const what = matKind === 'colour' ? 'layer colour' : field === 'matSpecial' ? 'magic material' : { matGloss: 'layer gloss', matAlpha: 'layer transparency' }[field] || 'layer material';
+  const what = matKind === 'colour' ? 'layer colour' : field === 'matSpecial' ? 'magic material' : 'layer colour';
   recordUndo(`Change ${what} (${matWhat()})`, field === 'matSpecial' ? null : `${matKind}:${matLayers.map((i) => L[i].id).join(',')}:${field}`);
   if (matKind === 'colour') {
     const rgb = hexRgb($('matColor').value);
     for (const i of matLayers) state.layerColor[L[i].id] = [...rgb];
   } else if (field === 'matSpecial') {
-    // A new magic material starts from its own default colour (other settings are kept).
+    // A new magic material starts from its own colour: a colour set in the viewer is cleared.
     const v = $('matSpecial').value;
     let veg = false;
     for (const i of matLayers) {
       const id = L[i].id, wasVeg = layerSpecialId(i) === MAT_VEGETATION;
       if (v === 'auto') delete state.layerSpecial[id]; else state.layerSpecial[id] = +v;
-      const m = state.layerMat[id];
-      if (m) {
-        delete m.rgb;
-        if (m.alpha >= 1 && !m.gloss) delete state.layerMat[id];
-      }
+      delete state.layerMat[id];
       if (wasVeg !== (layerSpecialId(i) === MAT_VEGETATION)) veg = true;
     }
     // Foliage uses smoothed normals, which are built with the batches.
     if (veg) rebuildModel();
   } else {
-    // A layer without its own colour keeps following the file or its magic material.
-    const key = { matColor: 'rgb', matAlpha: 'alpha', matGloss: 'gloss' }[field];
-    const v = key === 'rgb' ? hexRgb($('matColor').value) : key === 'alpha' ? 1 - +$('matAlpha').value : +$('matGloss').value;
-    for (const i of matLayers) {
-      const id = L[i].id, prev = state.layerMat[id], look = layerLook(i);
-      state.layerMat[id] = { ...(prev?.rgb ? { rgb: prev.rgb } : {}), alpha: look.alpha, gloss: look.gloss, [key]: key === 'rgb' ? [...v] : v };
-    }
+    // The colour set in the viewer; a layer without one follows its energy, magic or file material.
+    const rgb = hexRgb($('matColor').value);
+    for (const i of matLayers) state.layerMat[L[i].id] = { rgb: [...rgb] };
   }
   applyLayerMaterials();
   if (field === 'matSpecial') openMaterialDialog(matLayers); // the colours change with it
@@ -1985,14 +2018,23 @@ function onMaterialEdit(e) {
 function bindMaterialDialog() {
   $('matSpecial').innerHTML = '<option value="0">Always off</option><option value="auto">Auto</option>' +
     MATERIAL_RULES.map((r) => `<option value="${r.id}">${r.name}</option>`).join('');
-  for (const id of ['matColor', 'matGloss', 'matAlpha']) $(id).addEventListener('input', onMaterialEdit);
+  $('matColor').addEventListener('input', onMaterialEdit);
   $('matSpecial').addEventListener('change', onMaterialEdit);
   // The energy materials, by group; Auto first.
   $('matEnergy').innerHTML = '<option value="auto">Auto</option>' + ENERGY_GROUPS.map((g) => `<optgroup label="${escapeHtml(g)}">${
     ENERGY_MATERIALS.filter((m) => m.group === g).map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('')}</optgroup>`).join('');
   $('matEnergy').addEventListener('change', onEnergyEdit);
-  // A drag of a slider or the colour picker is one undo step; it ends with the change event.
-  for (const id of ['matColor', 'matGloss', 'matAlpha']) $(id).addEventListener('change', endUndoGroup);
+  // A drag in the colour picker is one undo step; it ends with the change event.
+  $('matColor').addEventListener('change', endUndoGroup);
+  // ↺: back to the colour the layer inherits.
+  $('matColorReset').addEventListener('click', () => {
+    const L = model.layers;
+    recordUndo(`Reset layer colour (${matWhat()})`);
+    for (const i of matLayers) delete state[matKind === 'colour' ? 'layerColor' : 'layerMat'][L[i].id];
+    applyLayerMaterials();
+    openMaterialDialog(matLayers);
+    if (state.sel.ids.length) showInspector();
+  });
   const close = () => { $('matDialog').hidden = true; matLayers = []; endUndoGroup(); };
   $('matClose').addEventListener('click', close);
   $('matDone').addEventListener('click', close);
@@ -2114,13 +2156,15 @@ function applyViewerEdits(rhino, src, k) {
     const l = model.layers.find((x) => x.id === id);
     if (mine(l)) { const layer = lt.findId(guidOf(l)); if (layer) layer.color = rgba(c); }
   }
-  for (const id of editedMaterialLayers()) {
+  // A Rhino material for each layer whose look was changed in the viewer (with magic materials
+  // shown, as Rhino has none), and the energy material chosen as the layer's user text.
+  for (const id of new Set([...editedMaterialLayers(), ...Object.keys(state.layerEnergy)])) {
     const L = model.layers.find((x) => x.id === id);
     if (!mine(L)) continue;
     const i = model.layers.indexOf(L), layer = lt.findId(guidOf(L));
     if (!layer) continue;
-    const sp = layerSpecialId(i), set = state.layerMat[id];
-    const o = { rgb: set?.rgb || (sp ? SPECIAL[sp].rgb : L.materialRgb), alpha: set ? set.alpha : sp ? 1 : L.materialAlpha, gloss: set?.gloss || 0 };
+    const sp = layerSpecialId(i), o = layerLook(i, true);
+    if (state.layerEnergy[id]) layer.setUserString(ENERGY_USER_TEXT, state.layerEnergy[id]);
     const m = new rhino.Material();
     m.name = sp ? `${SPECIAL[sp].name} – ${L.name}` : `${L.name} (viewer)`;
     m.diffuseColor = rgba(o.rgb);
@@ -2393,8 +2437,8 @@ function sourceControl(objs) {
     const o = objs[0], look = o.look;
     const chip = (rgb) => `<span class="chip" style="background:${rgbHex(rgb)}"></span>`;
     if (isMat) {
-      const set = look.mLayer >= 0 && layerMaterialFor(look.mLayer), sp = look.mLayer >= 0 ? layerLook(look.mLayer).special : 0;
-      const what = set?.rgb ? 'Layer material set in this viewer' : sp ? `${SPECIAL[sp].name} default` : escapeHtml(materialLabel(look.mi));
+      const ll = look.mLayer >= 0 ? layerLook(look.mLayer) : null, sp = ll ? ll.special : 0;
+      const what = ll ? escapeHtml(lookSource(ll).long) : escapeHtml(materialLabel(look.mi));
       html += `<div class="fine">${chip(shownMaterialRgb(look))}${what}${sp ? ` · magic material: ${SPECIAL[sp].name.toLowerCase()} (layer ${escapeHtml(model.layers[look.mLayer].name)})` : ''}</div>`;
     } else {
       html += `<div class="fine">${chip(shownRgb(look))}${rgbHex(shownRgb(look))}</div>`;
@@ -2424,7 +2468,7 @@ function showInspector() {
       ['Type', o.k === 'inst' ? `Block · ${blockLink(o.idef)}` : escapeHtml(o.type), true],
       ['Layer', layerLink(o.layer), true],
       srcRow,
-      ['Energy material', model.layers[o.layer] ? layerEnergy(o.layer).name : '—'],
+      ['Energy material', objectEnergy(o)?.name || '—'],
       ['Size', sizeText],
       ['Triangles', o.triangles.toLocaleString()],
       ...o.userText.map(([k, v]) => [k, v]),
@@ -2444,7 +2488,7 @@ function showInspector() {
       ['Types', types.slice(0, 4).map(([t, n]) => `${n} × ${model.blocks.has(t) ? `Block · ${blockLink(t)}` : escapeHtml(t)}`).join('<br>') + (types.length > 4 ? `<br>and ${types.length - 4} more` : ''), true],
       ['Layers', layers.slice(0, 4).map(([l]) => layerLink(l)).join('<br>') + (layers.length > 4 ? `<br>and ${layers.length - 4} more` : ''), true],
       srcRow,
-      ['Energy material', (() => { const e = new Set(layers.filter(([l]) => model.layers[l]).map(([l]) => layerEnergy(l).name)); return e.size === 1 ? [...e][0] : `${e.size} different`; })()],
+      ['Energy material', (() => { const e = new Set(objs.map((o) => objectEnergy(o)?.name).filter(Boolean)); return e.size === 1 ? [...e][0] : e.size ? `${e.size} different` : '—'; })()],
       ['Extent', sizeText],
       ['Triangles', objs.reduce((s, o) => s + o.triangles, 0).toLocaleString()],
     ];

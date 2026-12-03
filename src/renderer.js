@@ -2,7 +2,7 @@
 // pivots, and sun lighting with cascaded shadow maps.
 
 import { M4, V3 } from './math.js';
-import { MAT_GLASS, MAT_VEGETATION, MAT_WATER, SPECIAL } from './materials.js';
+import { MAT_GLASS, MAT_VEGETATION, MAT_WATER } from './materials.js';
 import { CLOUD_KM } from './clouds.js';
 
 const CASCADES = 4;
@@ -1608,7 +1608,8 @@ export class Renderer {
   // Resolve each batch's colour and material from the per-layer settings, then upload. They
   // apply only to batches whose colour or material comes from that layer (see resolveLook in
   // extract.js), as in Rhino. specialsOn: the render mode menu's Magic item.
-  // layerMaterial(layerIndex): material properties set in the viewer ({ rgb?, alpha, gloss }) or null.
+  // layerMaterial(layerIndex): the layer's look in Rendered view, as resolved in main.js (layerLook):
+  //   { rgb, alpha, gloss, override (the colour set in the viewer, or null) }.
   // layerColour(layerIndex): display colour set in the viewer, or null.
   // layerSpecial(layerIndex): the layer's magic material (materials.js id, 0 = none).
   setMaterialRules(specialsOn, layerMaterial = this.layerMaterials, layerColour = this.layerColours, layerSpecial = this.layerSpecials) {
@@ -1618,17 +1619,18 @@ export class Renderer {
       const o = layerMaterial && b.mLayer >= 0 ? layerMaterial(b.mLayer) : null;
       const sp = layerSpecial && b.mLayer >= 0 ? layerSpecial(b.mLayer) : 0, type = specialsOn ? sp : 0;
       const base = i * (BATCH_STRIDE / 4);
-      const c = (layerColour && b.cLayer >= 0 && layerColour(b.cLayer)) || (layerMaterial && b.cMatLayer >= 0 && layerMaterial(b.cMatLayer)?.rgb);
+      const c = (layerColour && b.cLayer >= 0 && layerColour(b.cLayer)) || (layerMaterial && b.cMatLayer >= 0 && layerMaterial(b.cMatLayer)?.override);
       ub.set(c || b.color.slice(0, 3), base);
       ub[base + 3] = SURFACE_PRIORITY[sp] || 0; // colour alpha is unused: it carries the surface priority
-      // The material colour: set in the viewer, else the magic material's default, else the file's.
-      const rgb = o?.rgb || (type ? SPECIAL[type].rgb : (b.mat || [1, 1, 1]).slice(0, 3));
-      const alpha = o ? o.alpha : type ? 1 : b.mat ? b.mat[3] : 1;
+      // The layer's look (its colour override, energy material, magic material or file material, in
+      // that order), else the object's own material.
+      const rgb = o ? o.rgb : (b.mat || [1, 1, 1]).slice(0, 3);
+      const alpha = o ? o.alpha : b.mat ? b.mat[3] : 1;
       b.effCls = type;
       b.special = sp;
       b.transparent = b.kind === 'mesh' && type !== MAT_WATER && alpha < 1;
       // Casts a shadow unless over 40% transparent. Water and Glass go by the file's material: their
-      // alpha above is 1 unless set in the viewer, however clear the file makes them.
+      // alpha above is 1 unless an energy material is chosen, however clear the file makes them.
       b.castsShadow = (type === MAT_WATER || type === MAT_GLASS ? (b.mat ? b.mat[3] : 1) : alpha) >= 0.6;
       ub.set([...rgb, alpha], base + 4);
       ub.set([b.vc ? 1 : 0, b.kind === 'edge' ? 1 : 0, type, o ? o.gloss : 0], base + 8);
