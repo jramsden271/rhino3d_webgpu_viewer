@@ -12,11 +12,11 @@ import { Zip } from './zip.js';
 import { dateFromDayOfYear, dayOfYear, daysInYear, fmtHour, moonLight, moonPosition, siderealTime, solarPosition, sunLight, sunPathDiagram, sunVector } from './sun.js';
 import { EPW, EPW_YEAR } from './epw.js';
 import { CLOUD_SPEED_MAX, cloudShadeAt, weatherSky } from './clouds.js';
-import { SOLARCAL_POSTURES, UTCI_CATEGORIES, UTCI_WIND_MIN, openGroundView, skyLongwaveMrtDelta, solarCal, surroundingsGains, utci, utciCategory, utciInRange } from './utci.js';
+import { SOLARCAL_POSTURES, UTCI_CATEGORIES, UTCI_WIND_MIN, openGroundView, skyLongwaveMrtDelta, skyTemperature, solarCal, surfaceResponse, surroundingsGains, utci, utciCategory, utciInRange } from './utci.js';
 import { ColourScales } from './colourscales.js';
 import { RESULT_PARSERS, cfdMapFind, cfdMapValueAt, cfdMapValues, cfdMapVertices, parseResultsFile, resultParsersFor, streamlineVertices } from './results.js';
 import { Meshes } from './mesh.js';
-import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureMeshes, exposurePointEstimate, exposurePointIndex, exposureAreaStats, exposureSkyMatrix, skyPatches, EXPOSURE_DOMES, EXPOSURE_SKIES, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
+import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureMeshes, exposurePointEstimate, exposurePointIndex, exposureAreaStats, exposureSkyMatrix, perezSky, skyPatches, EXPOSURE_DOMES, EXPOSURE_SKIES, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
 import { Camera, movementRules } from './camera.js';
 import { ChoiceList, ToolbarMenu } from './toolmenu.js';
 import { RowSelection } from './listselect.js';
@@ -29,7 +29,7 @@ import { PERSON_COLOUR, PERSON_HEIGHT, personGeometry } from './person.js';
 import { createWindTool } from './wind.js';
 import { createMeasureTool } from './measure.js';
 import { createHover } from './hover.js';
-import { drawSkyView, skyFaces, skyViewFactors, skyViewPoint, surroundingPoints, surroundingsView } from './skyview.js';
+import { drawSkyView, skyBlocks, skyFaces, skyLightSeen, skySeen, skyViewFactors, skyViewPoint, surroundingPoints, surroundingsView } from './skyview.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('gfx');
@@ -1437,10 +1437,37 @@ function applyLayerMaterials(save = true) {
   const looks = model.layers.map((_, i) => layerLook(i));
   renderer.setMaterialRules(state.specials, (i) => looks[i] || null,
     (i) => (model.layers[i] && state.layerColor[model.layers[i].id]) || null, layerSpecialId);
+  buildSurfaceTable();
   buildLayerTree.refresh?.();
   renderFileInfo();
   if (save) saveEdits();
   redraw();
+}
+
+// What each object is made of, for the radiant temperature (utci.js's surfaceResponse of its energy
+// material, objectEnergy): typed arrays by object index, rho, tau, tauLong, eps, a and b, and mat
+// (the material's index in ENERGY_MATERIALS), with byMat each material's response; ver changes
+// with it. The renderer gets each object's tau for its sun test, which lets light through glass and
+// tree canopies.
+let surfaceTable = null;
+const responseOf = new Map(), materialIndex = new Map(ENERGY_MATERIALS.map((x, i) => [x.id, i]));
+function surfaceResponseOf(m) {
+  if (!responseOf.has(m.id)) responseOf.set(m.id, surfaceResponse(m));
+  return responseOf.get(m.id);
+}
+function buildSurfaceTable() {
+  const n = model.objects.length, T = { ver: (surfaceTable?.ver || 0) + 1, mat: new Int16Array(n).fill(-1) };
+  for (const k of ['rho', 'tau', 'tauLong', 'eps', 'a', 'b']) T[k] = new Float32Array(n);
+  model.objects.forEach((o, i) => {
+    const m = objectEnergy(o);
+    if (!m) return;
+    const r = surfaceResponseOf(m);
+    T.rho[i] = r.rho; T.tau[i] = r.tau; T.tauLong[i] = r.tauLong; T.eps[i] = r.eps; T.a[i] = r.a; T.b[i] = r.b;
+    T.mat[i] = materialIndex.get(m.id);
+  });
+  T.byMat = ENERGY_MATERIALS.map(surfaceResponseOf);
+  surfaceTable = T;
+  renderer.setObjectTransmittance(T.tau);
 }
 
 // Pictures embedded in the model, shown on their surfaces. Each image is decoded once (with its
@@ -5402,7 +5429,7 @@ function bindWalkPanel() {
 // its key (sunlightKey). Like the sky view and surroundings, it is for the current subject only
 // (see syncSubject).
 let sunlight = null, sunlightAt = 0, sunlightBusy = false, sunlightLater = 0;
-const sunlightKey = (eye) => [eye.map((v) => v.toFixed(4)), sunKey().join(), modelKey('objects', 'visibility')].join('|');
+const sunlightKey = (eye) => [eye.map((v) => v.toFixed(4)), sunKey().join(), modelKey('objects', 'visibility', 'appearance')].join('|');
 function checkSunlight() {
   syncSubject();
   const now = performance.now();
@@ -5424,19 +5451,39 @@ function checkSunlight() {
     setSunlight(r);
   }).finally(() => { sunlightBusy = false; });
 }
-// The ray from eye towards the sun (pos, above the horizon): { key, lit, by, dist }, or null.
-function sunRay(eye, pos) {
+// The ray from eye towards the sun (pos, above the horizon): { key, lit, by, dist } (in shade), or
+// { key, lit, tau, through } (in sun, through: the names of the energy materials it comes through,
+// tau the share of the sun that does, 1 in the open), or null. Glass and tree canopies let some sun
+// through (surfaceTable): past one, the ray goes on; each object counts once, however many of its
+// faces the ray crosses.
+const SUN_RAY_HITS = 8;
+async function sunRay(eye, pos) {
   const d = sunVector(pos.azimuth, pos.altitude, state.sun.north), u = 1 / (METRES_PER_UNIT[model.units] || 1);
   const [mn, mx] = visibleBounds(), far = V3.len(V3.sub(eye, V3.scale(V3.add(mn, mx), 0.5))) + V3.len(V3.sub(mx, mn)) / 2 + u;
   // A one-pixel orthographic view along the ray: pixel (W/2 - 0.5, H/2 - 0.5) is its centre.
   const W = renderer.width, H = renderer.height, hh = 0.005 * u * H;
-  const view = M4.lookAt(eye, V3.add(eye, d), Math.abs(d[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1]);
-  const key = sunlightKey(eye), m = model;
-  return renderer.pick(W / 2 - 0.5, H / 2 - 0.5, M4.mul(M4.ortho(hh, W / H, 0.05 * u, far), view), frameState()).then((h) => {
+  const key = sunlightKey(eye), m = model, crossed = new Set(), through = [];
+  let from = eye, tau = 1;
+  for (let i = 0; i < SUN_RAY_HITS; i++) {
+    const view = M4.lookAt(from, V3.add(from, d), Math.abs(d[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1]);
+    const h = await renderer.pick(W / 2 - 0.5, H / 2 - 0.5, M4.mul(M4.ortho(hh, W / H, (i ? 0.001 : 0.05) * u, far), view), frameState());
     if (model !== m) return null;
-    const layer = h && model.layers[model.objects[h.id]?.layer];
-    return h ? { key, lit: false, by: layer?.name, dist: V3.len(V3.sub(h.p, eye)) / u } : { key, lit: true };
-  });
+    if (!h) return { key, lit: true, tau, through };
+    const t = surfaceTable?.tau[h.id] || 0;
+    if (!(t > 0)) {
+      const layer = model.layers[model.objects[h.id]?.layer];
+      return { key, lit: false, by: layer?.name, dist: V3.len(V3.sub(h.p, eye)) / u };
+    }
+    if (!crossed.has(h.id)) {
+      crossed.add(h.id);
+      tau *= t;
+      const name = ENERGY_MATERIALS[surfaceTable.mat[h.id]]?.name;
+      if (name && !through.includes(name)) through.push(name);
+    }
+    from = V3.add(h.p, V3.scale(d, 0.01 * u)); // just past it, clear of its own face
+  }
+  // Through more than that: taken to be in shade.
+  return { key, lit: false, by: through.join(', '), dist: 0 };
 }
 
 function setSunlight(s) {
@@ -5462,6 +5509,7 @@ function sunState(r) {
   if (!r || r.missing) return ['lit', '<b>In sunlight</b>'];
   const w = `${Math.round(r.beam)} W/m² direct`;
   if (r.sim?.shade != null && r.sim.shade < 0.55) return ['cloud', `<b>Under a simulated cloud</b> · ${w}`];
+  if (s.through?.length) return [r.beam < WEAK_SUN ? 'weak' : 'lit', `<b>In sun through ${escapeHtml(s.through.join(' and '))}</b> · ${w}, ${Math.round(r.tau * 100)}% of it`];
   if (r.beam < WEAK_SUN) return ['weak', `<b>In weak sunlight</b> · ${w}`];
   return ['lit', `<b>In sunlight</b> · ${w}${r.sim?.shade != null ? ' between simulated clouds' : ''}`];
 }
@@ -6055,19 +6103,50 @@ function comfortFor(w, a, sl, sv, su) {
   // over the camera if there is one (the same cloud field as the sky and its shadows). The
   // surroundings keep the hour's average: ground and walls do not cool as a cloud passes.
   const sim = comfortClouds(pos, a?.eye || camera.eye);
-  const beam = sim?.shade != null ? sim.gap * sim.shade : w.directNormal;
+  // Through glass or a tree canopy (sunRay), only the share they let through.
+  const tau = sun && sl.tau != null ? sl.tau : 1;
+  const beam = (sim?.shade != null ? sim.gap * sim.shade : w.directNormal) * tau;
   // Without a location the sun's height is unknown: the skylight is still counted, the sun on the
   // person and on the surroundings are not. Only the sky seen counts for the skylight and the cold
-  // sky; the rest of the view is surfaces, which reflect light onto the person and, where the sun is
-  // on them, are warmer than the air (surroundingsGains). Without a model, open ground in the sun.
-  const seen = model && sv ? sv.sky : 1, view = model && su ? su.view : openGroundView(pos ? pos.altitude : 0);
-  const g = surroundingsGains(view, w.directNormal, w.diffuseHorizontal ?? 0);
-  const sc = solarCal(pos ? pos.altitude : 0, beam, w.diffuseHorizontal ?? 0, { lit: !!sun, posture, sharp: personSharp(pos, a?.facing || 'side'), skyView: seen, reflectedFlux: g.reflectedFlux });
+  // sky (through glass and canopies, the share they let through; long-wave not through glass); the
+  // skylight weights each part of the sky by how bright it is (a Perez sky, brightest round the sun).
+  // The rest of the view is surfaces, which reflect light onto the person and are warmer than the air
+  // by the sun and skylight on them, by what they are made of (surroundingsGains). Without a model,
+  // open ground of the default material in the sun.
+  const dif = w.diffuseHorizontal ?? 0, sky = model && sv ? skyOf(sv) : null;
+  const seen = sky ? sky.short : 1, seenLong = sky ? sky.long : 1;
+  const skyLight = sky ? skyLightSeen(sky, SKY_N, perezBlocks(pos, w)) : 1;
+  const view = model && su ? su.view : openGroundView(pos ? pos.altitude : 0, surfaceResponseOf(energyMaterial(ENERGY_DEFAULT)));
+  const tSky = w.horizontalInfrared > 0 ? skyTemperature(w.horizontalInfrared) : null;
+  const g = surroundingsGains(view, w.directNormal, dif, ta, tSky);
+  const sc = solarCal(pos ? pos.altitude : 0, beam, dif, { lit: !!sun, posture, sharp: personSharp(pos, a?.facing || 'side'), skyView: skyLight, reflectedFlux: g.reflectedFlux });
   const dSurr = g.warmth;
-  const dSky = skyLongwaveMrtDelta(w.horizontalInfrared, ta, seen); // the cold sky, day and night
+  // The cold sky, day and night: seen, and mirrored in bare metal.
+  const dSky = skyLongwaveMrtDelta(w.horizontalInfrared, ta, seenLong) + g.mirror;
   const tr = ta + sc.total + dSurr + dSky;
   // Wind below the UTCI's 0.5 m/s is raised to it (utci does), so it is not counted as out of range.
-  return { w, pos, sun, sim, beam, ta, rh, va, tr, sc, dSurr, dSky, seen, view, value: utci(ta, tr, va, rh), inRange: utciInRange(ta, tr, Math.max(va, UTCI_WIND_MIN), rh) };
+  return { w, pos, sun, sim, beam, tau, ta, rh, va, tr, sc, dSurr, dSky, seen, skyLight, view, value: utci(ta, tr, va, rh), inRange: utciInRange(ta, tr, Math.max(va, UTCI_WIND_MIN), rh) };
+}
+
+// The sky seen in the sky view sv (skyview.js's skySeen, through what lets light through), kept
+// with it until what objects are made of changes.
+function skyOf(sv) {
+  const ver = surfaceTable?.ver || 0;
+  if (sv.seenSky?.ver !== ver) sv.seenSky = { ver, ...skySeen(sv.data, SKY_N, surfaceTable) };
+  return sv.seenSky;
+}
+// How bright each block of the sky is (skyview.js's skyBlocks) in a Perez sky, for the sun at pos and
+// the weather w; null (an even sky) with no sun or no skylight. The last one is kept.
+let perezLast = null;
+function perezBlocks(pos, w) {
+  const dni = w.directNormal ?? 0, dhi = w.diffuseHorizontal ?? 0;
+  if (!pos || pos.altitude <= 0 || !(dhi > 0)) return null;
+  const key = [pos.azimuth, pos.altitude, state.sun.north, dni, dhi, state.sun.doy].join('|');
+  if (perezLast?.key !== key) {
+    const s = sunVector(pos.azimuth, pos.altitude, state.sun.north), z = ((90 - pos.altitude) * Math.PI) / 180;
+    perezLast = { key, bright: perezSky(skyBlocks(SKY_N).patches, s, z, Math.max(0, dni), dhi, state.sun.doy) };
+  }
+  return perezLast.bright;
 }
 
 // The simulated cloud over the person: null with the option off; { off: reason } when there are no
@@ -6133,17 +6212,29 @@ function comfortInputsHtml(r, where = true) {
     ? `${f(r.beam, 0)} W/m² direct ${under ? 'under a simulated cloud' : 'between simulated clouds'} (hourly average ${f(r.w.directNormal, 0)})`
     : `${f(r.w.directNormal, 0)} W/m² direct`;
   const sunRow = !pos ? 'No location: shade assumed' : pos.altitude <= 0 || s?.night ? 'Night' : !s ? 'Checking…'
-    : s.lit ? (r.w.directNormal > 0 ? `<b>In sunlight</b> · ${direct}, ${f(pos.altitude, 0)}° up` : '<b>In sunlight</b> · no direct sun in the weather file')
+    : s.lit ? (r.w.directNormal > 0 ? `<b>In sunlight</b>${s.through?.length ? ` through ${escapeHtml(s.through.join(' and '))} (${f(r.tau * 100, 0)}% of it)` : ''} · ${direct}, ${f(pos.altitude, 0)}° up` : '<b>In sunlight</b> · no direct sun in the weather file')
       : `<b>In shade</b> · ${shadeText(s)}`;
   return `<dl class="wx">
     <dt>Air temperature</dt><dd><b>${f(r.ta)}</b> °C</dd>
     <dt>Relative humidity</dt><dd><b>${f(r.rh, 0)}</b>%</dd>
     <dt>Wind</dt><dd>${f(r.w.windSpeed)} × ${f(C.wind, 2)} = <b>${f(r.va)}</b> m/s</dd>
     <dt>Sun</dt><dd>${sunRow}</dd>
-    <dt>Sky seen</dt><dd>${!model ? 'All of it (no model)' : skyView ? `<b>${f(r.seen * 100, 0)}</b>% · from the model` : 'Working it out…'}</dd>
+    <dt>Sky seen</dt><dd>${!model ? 'All of it (no model)' : skyView ? `<b>${f(r.seen * 100, 0)}</b>%${Math.abs(r.skyLight - r.seen) >= 0.005 ? ` · ${f(r.skyLight * 100, 0)}% of the skylight` : ''} · from the model` : 'Working it out…'}</dd>
+    <dt>Surfaces seen</dt><dd>${surfacesSeenText(r.view)}</dd>
     <dt>Surfaces in sun</dt><dd>${!r.pos || r.pos.altitude <= 0 ? 'None (no sun)' : `<b>${f(r.view.sunlit * 100, 0)}</b>% of those seen${!model ? ' (open ground, no model)' : surroundings ? '' : ' · working it out…'}`}</dd>
     <dt>Radiant temp.</dt><dd><b>${f(r.tr)}</b> °C ${radiantParts(r, f)}</dd></dl>
     ${where ? `<div class="fine">${analysisWhere()}</div>` : ''}`;
+}
+
+// The materials of the surfaces seen (view.mats, by share of the view; those under 5% left out), for
+// the Thermal comfort details.
+function surfacesSeenText(view) {
+  if (!model) return `${escapeHtml(energyMaterial(ENERGY_DEFAULT).name)} (open ground, no model)`;
+  if (!view?.mats) return 'Working it out…';
+  const total = view.mats.reduce((a, v) => a + v, 0);
+  if (!(total > 0)) return 'None';
+  const top = [...view.mats].map((v, i) => [v / total, i]).filter(([v]) => v >= 0.05).sort((p, q) => q[0] - p[0]).slice(0, 4);
+  return top.map(([v, i]) => `${escapeHtml(ENERGY_MATERIALS[i].name)} <b>${Math.round(v * 100)}</b>%`).join(' · ') || 'Many, each under 5%';
 }
 
 // What the radiant temperature adds to the air temperature, part by part (those that add anything).
@@ -6166,9 +6257,9 @@ function showComfortHelp() {
   Dialog.open({ title: 'Thermal comfort', html: true, width: 400, body: `<p>The Universal Thermal Climate Index (UTCI) is the air temperature that would feel the same in calm, shaded, reference conditions. 9 to 26 °C is <b>no thermal stress</b>.</p>
     <p>It is estimated where the selected <b>person</b> stands (Tools → Person places people; click one to select them), or where you are while walking, at the Date and Time widgets' date and time, from the weather file: the air temperature and humidity as they are, and the wind speed times the <b>wind factor</b> (set in the Person widget, for everyone). The factor stands in for shelter, which the viewer cannot work out yet: 1 is the open-ground wind of the weather file, lower values are more sheltered. It starts at 0.5, a typical allowance for the shelter of streets and buildings compared with the open site where weather files are recorded (at 10 m, which is the height the UTCI expects). The UTCI was fitted for wind speeds from 0.5 m/s, so slower winds, including calm, are counted as 0.5 m/s.</p>
     <p>The <b>mean radiant temperature</b> starts from the air temperature, and sunlight and skylight on the person are added by the SolarCal method (ASHRAE 55, Appendix C), from the weather file's radiation for the hour: <b>skylight</b> (its diffuse radiation), in sun or shade, and the <b>direct sun</b> on the person when the camera is in sunlight. Whether the person stands or sits (<b>Posture</b>, in their card) and which way they face (turn them by dragging) change how much of the body the direct sun falls on.</p>
-    <p>The ground and walls the person sees add two more parts. Every surface seen, all round and above and below the horizon, is tested for sun, as the sun exposure tool does, and counts by its share of the view (<b>Surfaces in sun</b> in the details). <b>Reflected light</b>: the surfaces reflect a quarter of the sun and skylight on them onto the person. <b>Sun-warmed surfaces</b>: those in sun are warmer than the air by the sun they absorb (about 25 °C for sunlit paving at midday in summer), which warms the person too; those in shade are taken to be at the air temperature. So in a building's shadow the ground round about is mostly shaded and adds little, and a sunlit street adds most. Where nothing is drawn below the horizon, open ground in the sun is assumed, and without a model, open ground all round.</p>
-    <p>The <b>cold sky</b> takes some off, day and night: the sky is colder than the air, much colder when it is clear, and the half of the body facing it loses heat to it. Its temperature comes from the weather file's horizontal infrared radiation, as ladybug-comfort works it out; ground and walls are taken to be at the air temperature.</p>
-    <p>Only the sky the person can see counts for the skylight and the cold sky: the share of the sky the person sees, as the <b>Sky view</b> widget (Tools) works it out from what is shown, under <b>Sky seen</b> in the details. Not counted yet: surfaces heating up and cooling down over the day (a surface is as warm as the sun on it now), their materials, and light reflected more than once.</p>
+    <p>The ground and walls the person sees add two more parts. Every surface seen, all round and above and below the horizon, is tested for sun, as the sun exposure tool does, and counts by its share of the view (<b>Surfaces in sun</b> in the details), by what it is made of: its layer's <b>Energy material</b> (Layers: double-click a layer), named under <b>Surfaces seen</b>. <b>Reflected light</b>: the surfaces reflect their share of the sun and skylight on them onto the person (a quarter for typical paving, three-quarters for white render, very little for water). <b>Sun-warmed surfaces</b>: a surface is warmer than the air by the sun and skylight it takes up, less what it loses to a sky colder than the air, so sunlit paving at midday in summer is 20 to 30 °C above the air. Grass, trees and water stay much cooler, as they spend sunlight evaporating water; heavy materials such as concrete warm less than light ones such as thin metal, which stands in for their storing heat over the day. Shiny metal gives off little heat and mirrors the cold sky instead. Where nothing is drawn below the horizon, open ground in the sun is assumed, of the material the person stands on, and without a model, open ground of unfinished concrete.</p>
+    <p>The <b>cold sky</b> takes some off, day and night: the sky is colder than the air, much colder when it is clear, and the half of the body facing it loses heat to it. Its temperature comes from the weather file's horizontal infrared radiation, as ladybug-comfort works it out.</p>
+    <p>Only the sky the person can see counts for the skylight and the cold sky: the share of the sky the person sees, as the <b>Sky view</b> widget (Tools) works it out from what is shown, under <b>Sky seen</b> in the details. The skylight counts each part of the sky by how bright it is (Perez's sky, brightest round the sun), so in shade, with the sky round the sun hidden, the share of the skylight seen is less than the share of the sky. <b>Glass and tree canopies</b> let some sun through, by their energy material: the sun on the person and on the surfaces is cut to that share, and the sky beyond them partly counts (for the cold sky, not through glass, which long-wave radiation does not pass). Not counted yet: how surfaces heat up and cool down over the hours before (at night they are taken to be at the air temperature), mirror-like reflections from glass, and light reflected more than once.</p>
     <p><b>Clouds.</b> By default the sun on the person is the weather file's direct radiation for the hour: an average, which already allows for the cloud that hour by dimming the sun evenly. This is how comfort is normally assessed (hour by hour, as Ladybug does), and it does not change as the drawn clouds pass.</p>
     <p><b>Include simulated clouds</b> counts the cloud over the person instead, so the UTCI follows the clouds you see: in a gap the sun is as strong as between the clouds that hour, under a cloud it drops to a tenth, which typically moves the UTCI by a few degrees in summer. The clouds themselves are invented: the weather file gives only how much of the sky is cloudy, so where each cloud is, and when one crosses the sun, is a random pattern, not a record. Averaged over time the two ways agree, so use the hourly figure for assessments and the simulated one to show what a passing cloud does. The warmth of sunlit surroundings keeps the hour's average either way, since ground and walls do not cool as a cloud passes. The option needs the sun and the weather switched on, and an hour with some cloud.</p>` });
 }
@@ -6193,7 +6284,7 @@ const MRT_PARTS = [
   { id: 'direct', label: 'Sun on you', title: 'The direct sun on the person, in sunlight only (SolarCal)', of: (r) => r.sc.direct },
   { id: 'diffuse', label: 'Skylight', title: 'Diffuse light from the sky seen, in sun or shade (SolarCal)', of: (r) => r.sc.diffuse },
   { id: 'reflected', label: 'Reflected light', title: 'Sun and skylight reflected onto the person by the ground and walls seen, in sun or shade', of: (r) => r.sc.reflected },
-  { id: 'surr', label: 'Warm surfaces', title: 'Warmth from the ground and walls seen that are in sun, warmer than the air', of: (r) => r.dSurr },
+  { id: 'surr', label: 'Warm surfaces', title: 'Warmth from the ground and walls seen, warmed by the sun and skylight on them', of: (r) => r.dSurr },
   { id: 'sky', label: 'Cold sky', title: 'Heat lost to the sky seen, colder than the air, day and night', of: (r) => r.dSky },
 ];
 
@@ -6261,7 +6352,7 @@ function mrtChartHtml(r) {
 function showMrtHelp() {
   Dialog.open({ title: 'Radiant temperature', html: true, width: 420, body: `<p>The <b>mean radiant temperature</b> is the temperature of the surroundings as the body feels them through radiation: sun, sky, ground and walls. With the air temperature, humidity and wind it makes up the UTCI in the Thermal comfort widget, at the same place, date and time.</p>
     <p>It starts from the air temperature, and each bar shows how much one part adds (warmer, to the right) or takes away (cooler, to the left), in °C:</p>
-    <p><b>Sun on you</b>: the direct sun on the person, in sunlight only. <b>Skylight</b>: the diffuse light from the sky that can be seen. These two are SolarCal (ASHRAE 55, Appendix C), for the person's posture. <b>Reflected light</b>: sun and skylight reflected onto the person by the ground and walls seen. <b>Warm surfaces</b>: the warmth of the ground and walls seen that are in sun, warmer than the air. <b>Cold sky</b>: heat lost to the sky, which is colder than the air, most of all when it is clear.</p>
+    <p><b>Sun on you</b>: the direct sun on the person, in sunlight only. <b>Skylight</b>: the diffuse light from the sky that can be seen. These two are SolarCal (ASHRAE 55, Appendix C), for the person's posture. <b>Reflected light</b>: sun and skylight reflected onto the person by the ground and walls seen, by what they are made of. <b>Warm surfaces</b>: the warmth of the ground and walls seen, warmer than the air by the sun and skylight on them. <b>Cold sky</b>: heat lost to the sky, which is colder than the air, most of all when it is clear (and as bare metal mirrors it).</p>
     <p><b>Altogether</b> is their sum: the mean radiant temperature less the air temperature. The skylight and the cold sky count only the sky that can be seen, as worked out in the Sky view widget, and the last two only the surfaces seen, and which of them are in sun. See the Thermal comfort widget's ? for more on each part.</p>` });
 }
 
@@ -6307,8 +6398,6 @@ function checkSkyView() {
   }).finally(() => { skyViewBusy = false; });
 }
 
-// The share of the sky the person sees, for the radiant temperature: the whole sky without a model.
-const skySeen = () => (model && skyView ? skyView.sky : 1);
 // What the surroundings worked out from a sky view depend on: it, the sun, and the model's materials.
 const surroundingsKey = (V) => [V.key, sunKey().map((v) => v.toFixed(4)), modelKey('appearance')].join('|');
 
@@ -6331,7 +6420,7 @@ function checkSurroundings() {
     // Kept even if the camera has moved on meanwhile (as it does all the time while walking): it is
     // a moment old, and the next one starts at once.
     if (model !== m || (up && !l)) return;
-    const r = { key, view: surroundingsView(V.data, SKY_N, V.pts, sun, l) };
+    const r = { key, view: surroundingsView(V.data, SKY_N, V.pts, sun, l, surfaceTable, ENERGY_MATERIALS.length) };
     if (who !== subject.id) { resultsOf(who).surroundings = r; return; }
     surroundings = r;
     syncComfortPanel();
@@ -6369,7 +6458,7 @@ function surroundingsOf(V) {
   const m = model, sun = sunKey(), up = sun[2] > -1, key = surroundingsKey(V);
   V.pts ??= surroundingPoints(V.data, SKY_N, V.eye);
   const lit = up ? renderer.surroundingsLit(V.pts, sun, 0.1 / (METRES_PER_UNIT[m.units] || 1)) : Promise.resolve(null);
-  return lit.then((l) => (model !== m || (up && !l) ? null : { key, view: surroundingsView(V.data, SKY_N, V.pts, sun, l) }));
+  return lit.then((l) => (model !== m || (up && !l) ? null : { key, view: surroundingsView(V.data, SKY_N, V.pts, sun, l, surfaceTable, ENERGY_MATERIALS.length) }));
 }
 async function colourPeopleOnce() {
   const e = site.epw, seen = new Set();
@@ -6400,7 +6489,7 @@ async function colourPeopleOnce() {
 }
 
 // The view of the surroundings for the radiant temperature: measured, or open ground in the sun.
-const surroundingsNow = (pos) => (model && surroundings ? surroundings.view : openGroundView(pos ? pos.altitude : 0));
+const surroundingsNow = (pos) => (model && surroundings ? surroundings.view : openGroundView(pos ? pos.altitude : 0, surfaceResponseOf(energyMaterial(ENERGY_DEFAULT))));
 
 function toggleSkyViewPanel() {
   const V = state.skyView;

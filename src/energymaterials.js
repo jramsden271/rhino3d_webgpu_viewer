@@ -11,8 +11,10 @@
 //   solarReflectance: the share of sunlight it reflects (its albedo), 0-1
 //   solarTransmittance: the share it lets through (glass, tree canopies), 0-1; else 0
 //   thermalEmissivity: how well it gives off (and takes up) long-wave radiation, 0-1
-//   kind: 'solid'; 'vegetation' and 'water' keep near the air temperature, as they evaporate;
-//         'glazing' lets sunlight through
+//   kind: 'solid'; 'vegetation'; 'water' (stirred, so all its depth stores heat); 'glazing' lets
+//         sunlight through
+//   evaporative: the share of the sunlight it takes up that goes into evaporating water (plants
+//     transpiring, wet ground, open water), not into warming it, 0-1; 0 for dry surfaces
 //   source: keys of ENERGY_SOURCES
 //   render: how it looks in the Rendered view, { rgb (sRGB 0-1), gloss (0-1), opacity (0-1) }. The
 //     defaults of the magic materials keep the colours those have always had; a magic material's
@@ -29,6 +31,7 @@ export const ENERGY_SOURCES = {
   akbari: 'Akbari and Konopacki (1998): emissivity of roofing, metal and coatings',
   trees: 'Measured transmissivity of urban tree crowns (summer, deciduous 5-15%; e.g. Konarska et al. 2014, Gothenburg)',
   glass: 'Typical single glazing (6 mm): clear, body-tinted and reflective-coated',
+  bowen: 'Measured daytime Bowen ratios (sensible to latent heat): irrigated grass about 0.2-0.5, tree crowns 0.3-1, open water 0.1-0.3 (e.g. Grimmond and Oke; Oke, Boundary Layer Climates)',
 };
 
 export const ENERGY_GROUPS = ['Ground and paving', 'Vegetation and water', 'Masonry and concrete', 'Render and stone', 'Metal and glass', 'Roofing', 'Timber'];
@@ -37,6 +40,9 @@ export const ENERGY_GROUPS = ['Ground and paving', 'Vegetation and water', 'Maso
 const m = (id, name, group, [conductivity, density, specificHeat, thickness], [solarReflectance, thermalEmissivity, solarTransmittance = 0], kind, source, [rgb, gloss = 0, opacity = 1]) =>
   ({ id, name, group, conductivity, density, specificHeat, thickness, solarReflectance, solarTransmittance, thermalEmissivity, kind, source, render: { rgb, gloss, opacity } });
 const G = ENERGY_GROUPS;
+// The evaporative share of those that evaporate (from typical daytime Bowen ratios β, as 1 / (1 + β),
+// taken down a little for the sunlight that goes into the ground or water); the rest are dry.
+const EVAPORATIVE = { grass: 0.6, 'tree-canopy': 0.6, 'tree-canopy-conifer': 0.55, 'green-roof': 0.4, water: 0.5, 'soil-moist': 0.3 };
 
 export const ENERGY_MATERIALS = [
   m('asphalt-new', 'Asphalt, new', G[0], [0.7, 2100, 1000, 0.1], [0.05, 0.95], 'solid', ['iso', 'lbnl'], [[0.16, 0.16, 0.17]]),
@@ -85,7 +91,7 @@ export const ENERGY_MATERIALS = [
   m('slate', 'Slate', G[5], [2.2, 2700, 1000, 0.01], [0.1, 0.9], 'solid', ['iso', 'oke'], [[0.27, 0.29, 0.32], 0.2]),
 
   m('timber-cladding', 'Timber cladding', G[6], [0.13, 500, 1600, 0.02], [0.35, 0.9], 'solid', ['iso', 'oke'], [[0.62, 0.48, 0.34]]),
-];
+].map((x) => ({ ...x, evaporative: EVAPORATIVE[x.id] || 0, source: EVAPORATIVE[x.id] ? [...x.source, 'bowen'] : x.source }));
 
 // The fallback, for a layer whose magic material (if any) has no energy material of its own.
 export const ENERGY_DEFAULT = 'concrete-unfinished';

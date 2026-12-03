@@ -1,7 +1,10 @@
 // Checks src/skyview.js: the texel weights, the texel looked up for a direction, the two sky
 // factors for skies with known answers, and the surroundings on level ground:  node tools/test-skyview.js
 
-const { skyTexels, skyTexelAt, skyViewFactors, skyViewPoint, surroundingPoints, surroundingsView } = require('../src/skyview.js');
+const { skyTexels, skyTexelAt, skyViewFactors, skyViewPoint, surroundingPoints, surroundingsView, skyBlocks, skySeen, skyLightSeen } = require('../src/skyview.js');
+const { surfaceResponse } = require('../src/utci.js');
+const { energyMaterial, ENERGY_MATERIALS } = require('../src/energymaterials.js');
+const { perezSky } = require('../src/exposure.js');
 
 let failures = 0;
 const check = (ok, msg) => { if (!ok) { failures++; console.log(`  FAIL ${msg}`); } };
@@ -64,6 +67,41 @@ for (const N of [64, 128]) {
     const shade = surroundingsView(ground, N, pts, sun, lit.fill(0));
     check(shade.direct === 0 && shade.sunlit === 0 && near(shade.diffuse, 0.5, 2e-3), `N ${N}: ground all in shade`);
   }
+}
+
+// Materials: the same ground as object 0, of grass; a canopy (object 1) over the whole sky.
+{
+  const N = 64, { dirs } = skyTexels(N), n = dirs.length / 3, eye = [0, 0, 1.5];
+  const data = new Float32Array(n * 4);
+  for (let k = 0; k < n; k++) {
+    const d = [dirs[k * 3], dirs[k * 3 + 1], dirs[k * 3 + 2]];
+    if (d[2] < 0) { const t = -eye[2] / d[2]; data.set([d[0] * t, d[1] * t, 0, 1], k * 4); }
+    else if (d[2] > 0.2) { const t = (10 - eye[2]) / d[2]; data.set([d[0] * t, d[1] * t, 10, 2], k * 4); }
+  }
+  const table = (ids) => {
+    const T = { mat: new Int16Array(ids.length) };
+    for (const k of ['rho', 'tau', 'tauLong', 'eps', 'a', 'b']) T[k] = new Float32Array(ids.length);
+    ids.forEach((id, i) => { const r = surfaceResponse(energyMaterial(id)); for (const k of ['rho', 'tau', 'tauLong', 'eps', 'a', 'b']) T[k][i] = r[k]; T.mat[i] = ENERGY_MATERIALS.findIndex((m) => m.id === id); });
+    T.byMat = ENERGY_MATERIALS.map(surfaceResponse);
+    return T;
+  };
+  const T = table(['grass', 'tree-canopy']), pts = surroundingPoints(data, N, eye), sun = [0, 0.6, 0.8];
+  const v = surroundingsView(data, N, pts, sun, new Float32Array(pts.pos.length / 3).fill(1), T, ENERGY_MATERIALS.length);
+  const grass = surfaceResponse(energyMaterial('grass')), gi = T.mat[0], ci = T.mat[1];
+  check(v.mats[gi] > 0.49 && v.mats[ci] > 0.2, `grass and canopy seen (${v.mats[gi].toFixed(3)}, ${v.mats[ci].toFixed(3)})`);
+  const plain = surroundingsView(data, N, pts, sun, new Float32Array(pts.pos.length / 3).fill(1));
+  check(v.reflDir < plain.reflDir, 'grass and leaves reflect less than the plain quarter');
+  const seen = skySeen(data, N, T), none = skySeen(data, N);
+  const tau = surfaceResponse(energyMaterial('tree-canopy')).tau;
+  check(none.short < 0.5 && near(seen.short, none.short + (1 - none.short) * tau, 1e-3), `sky through the canopy: ${seen.short.toFixed(3)} (open part ${none.short.toFixed(3)}, tau ${tau})`);
+  check(skyLightSeen(none, N) === none.short, 'even sky: the share of the sky seen');
+  // A Perez sky with the sun high in the open low ring: the open part holds more than its share of the light.
+  const B = skyBlocks(N), a = 15, sv = [0, Math.cos((a * Math.PI) / 180), Math.sin((a * Math.PI) / 180)];
+  const bright = perezSky(B.patches, sv, ((90 - a) * Math.PI) / 180, 800, 100, 180);
+  check(skyLightSeen(none, N, bright) > none.short, `sun in the open ring: more of the skylight (${skyLightSeen(none, N, bright).toFixed(3)}) than the sky (${none.short.toFixed(3)})`);
+  const hi = 75, sh = [0, Math.cos((hi * Math.PI) / 180), Math.sin((hi * Math.PI) / 180)];
+  const bright2 = perezSky(B.patches, sh, ((90 - hi) * Math.PI) / 180, 800, 100, 180);
+  check(skyLightSeen(none, N, bright2) < skyLightSeen(none, N, bright), `sun behind the canopy: less of the skylight than with it in the open ring (${skyLightSeen(none, N, bright2).toFixed(3)})`);
 }
 
 const near2 = (p, q) => near(p[0], q[0], 1e-12) && near(p[1], q[1], 1e-12);

@@ -1046,16 +1046,43 @@ const SHADOW_SHADER = /* wgsl */ `
 }
 `;
 
+// The radiant temperature's sun test (surroundingsLit) lets light through glass and tree canopies:
+// what each object lets through (its energy material's solar transmittance, objTau) splits the
+// view from the sun in two. vsOpaque draws, depth only, the objects that let none through; vsSee
+// and fsSee the others, into a second depth map, each texel keeping the nearest one's share.
+const SUN_SEE_SHADER = /* wgsl */ `
+@group(0) @binding(0) var<uniform> S: mat4x4f;
+@group(0) @binding(1) var<storage, read> objFlags: array<u32>;
+@group(0) @binding(2) var<storage, read> objTau: array<f32>;
+struct SeeOut { @builtin(position) pos: vec4f, @location(0) @interpolate(flat) tau: f32 };
+fn hidden(oid: u32) -> bool { return oid < arrayLength(&objFlags) && (objFlags[oid] & 1u) != 0u; }
+fn tauOf(oid: u32) -> f32 { return select(0.0, objTau[min(oid, arrayLength(&objTau) - 1u)], oid < arrayLength(&objTau)); }
+@vertex fn vsOpaque(@location(0) p: vec3f, @location(4) oid: u32) -> @builtin(position) vec4f {
+  if (hidden(oid) || tauOf(oid) > 0.0) { return vec4f(2.0, 2.0, 2.0, 1.0); }
+  return S * vec4f(p, 1.0);
+}
+@vertex fn vsSee(@location(0) p: vec3f, @location(4) oid: u32) -> SeeOut {
+  var o: SeeOut;
+  o.tau = tauOf(oid);
+  o.pos = select(S * vec4f(p, 1.0), vec4f(2.0, 2.0, 2.0, 1.0), hidden(oid) || o.tau <= 0.0);
+  return o;
+}
+@fragment fn fsSee(i: SeeOut) -> @location(0) vec4f { return vec4f(i.tau, 0.0, 0.0, 1.0); }
+`;
+
 // Sun exposure (exposure.js): for one view from the sun (a depth map drawn with SHADOW_SHADER),
 // adds to each point how much it sees the sun, in sixteenths: the share of the four texels round it
 // that see the sun, blended by where it falls between them. A point facing away from the sun, or
 // outside the part of the map that is its tile, gets nothing. For irradiance (a view from a patch of
 // the sky dome), it also adds weights w.xy (direct and diffuse) times how much it sees the patch and
-// the cosine of the angle to it.
+// the cosine of the angle to it. With w.z set, a second map (SUN_SEE_SHADER) holds the nearest
+// surface that lets light through, and a point behind it gets only the share it lets through. What
+// is added is w.w for full sun (EXPOSURE_FULL, or finer for the radiant temperature's test).
 const EXPOSURE_SIZE = 4096, EXPOSURE_MARGIN = 4; // texels round a tile, so the four stay on the map
 export const EXPOSURE_FULL = 16; // what one view adds to a point in full sun
+const SEE_FULL = 4096; // the same for the radiant temperature's test, which counts light let through finely
 const EXPOSURE_SHADER = /* wgsl */ `
-struct ExposureUniform { m: mat4x4f, sun: vec4f, p: vec4f, w: vec4f };  // p: texel size (model units), depth bias, points, margin (uv); w.xy: weights
+struct ExposureUniform { m: mat4x4f, sun: vec4f, p: vec4f, w: vec4f };  // p: texel size (model units), depth bias, points, margin (uv); w.xy: weights, z: see-through, w: full sun
 @group(0) @binding(0) var<uniform> E: ExposureUniform;
 @group(0) @binding(1) var<storage, read> pts: array<vec4f>;
 @group(0) @binding(2) var<storage, read> nrm: array<vec4f>;
@@ -1063,6 +1090,8 @@ struct ExposureUniform { m: mat4x4f, sun: vec4f, p: vec4f, w: vec4f };  // p: te
 @group(0) @binding(4) var depthMap: texture_depth_2d;
 @group(0) @binding(5) var cmp: sampler_comparison;
 @group(0) @binding(6) var<storage, read_write> acc: array<vec2f>;
+@group(0) @binding(7) var seeDepth: texture_depth_2d;
+@group(0) @binding(8) var seeTau: texture_2d<f32>;
 @compute @workgroup_size(64) fn main(@builtin(global_invocation_id) g: vec3u) {
   let i = g.x;
   if (i >= u32(E.p.z)) { return; }
@@ -1074,8 +1103,14 @@ struct ExposureUniform { m: mat4x4f, sun: vec4f, p: vec4f, w: vec4f };  // p: te
   let s = E.m * vec4f(p, 1.0);
   let uv = vec2f(s.x * 0.5 + 0.5, 0.5 - s.y * 0.5);
   if (any(uv < vec2f(E.p.w)) || any(uv >= vec2f(1.0 - E.p.w))) { return; }
-  let v = textureSampleCompareLevel(depthMap, cmp, uv, s.z + E.p.y);
-  lit[i] += u32(round(v * ${EXPOSURE_FULL}.0));
+  var v = textureSampleCompareLevel(depthMap, cmp, uv, s.z + E.p.y);
+  if (E.w.z > 0.5) {
+    let front = textureSampleCompareLevel(seeDepth, cmp, uv, s.z + E.p.y); // 1 in front of any
+    let dim = vec2f(textureDimensions(seeTau));
+    let tau = textureLoad(seeTau, vec2i(min(uv * dim, dim - 1.0)), 0).r;
+    v *= mix(tau, 1.0, front);
+  }
+  lit[i] += u32(round(v * E.w.w));
   if (any(E.w.xy != vec2f(0.0))) { acc[i] += v * c * E.w.xy; }
 }
 `;
@@ -1261,6 +1296,24 @@ export class Renderer {
       depthStencil: { format: DEPTH, depthWriteEnabled: true, depthCompare: 'greater', depthBias: -2, depthBiasSlopeScale: -2 },
     });
 
+    this.sunSeeLayout = device.createBindGroupLayout({ entries: [
+      { binding: 0, visibility: GPUShaderStage.VERTEX, buffer: { hasDynamicOffset: true, minBindingSize: 64 } },
+      { binding: 1, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+      { binding: 2, visibility: GPUShaderStage.VERTEX, buffer: { type: 'read-only-storage' } },
+    ] });
+    {
+      const see = device.createShaderModule({ code: SUN_SEE_SHADER }), lay = device.createPipelineLayout({ bindGroupLayouts: [this.sunSeeLayout] });
+      const buffers = [{ arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] },
+        { arrayStride: 4, attributes: [{ shaderLocation: 4, offset: 0, format: 'uint32' }] }];
+      const depthStencil = { format: DEPTH, depthWriteEnabled: true, depthCompare: 'greater', depthBias: -2, depthBiasSlopeScale: -2 };
+      this.sunOpaquePipe = device.createRenderPipeline({ layout: lay, vertex: { module: see, entryPoint: 'vsOpaque', buffers },
+        primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil });
+      this.sunSeePipe = device.createRenderPipeline({ layout: lay, vertex: { module: see, entryPoint: 'vsSee', buffers },
+        fragment: { module: see, entryPoint: 'fsSee', targets: [{ format: 'r16float' }] },
+        primitive: { topology: 'triangle-list', cullMode: 'none' }, depthStencil });
+    }
+    this.objTauBuf = device.createBuffer({ size: 4, usage: U.STORAGE | U.COPY_DST });
+
     const module = device.createShaderModule({ code: SHADER });
     const layout = device.createPipelineLayout({ bindGroupLayouts: [this.frameLayout, this.batchLayout] });
     const POS = { arrayStride: 12, attributes: [{ shaderLocation: 0, offset: 0, format: 'float32x3' }] };
@@ -1376,6 +1429,17 @@ export class Renderer {
       { binding: 0, resource: { buffer: this.shadowBuf, size: 64 } }, { binding: 1, resource: { buffer: this.objFlagsBuf } }] });
     this.lampShadowBG = dev.createBindGroup({ layout: this.shadowLayout, entries: [
       { binding: 0, resource: { buffer: this.lampShadowBuf, size: 64 } }, { binding: 1, resource: { buffer: this.objFlagsBuf } }] });
+  }
+
+  // tau: Float32Array with one entry per object, the share of sunlight it lets through (its energy
+  // material's), for the radiant temperature's sun test (surroundingsLit).
+  setObjectTransmittance(tau) {
+    const bytes = Math.max(4, tau.byteLength);
+    if (this.objTauBuf.size < bytes) {
+      this.objTauBuf.destroy();
+      this.objTauBuf = this.device.createBuffer({ size: bytes, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+    }
+    if (tau.byteLength) this.device.queue.writeBuffer(this.objTauBuf, 0, tau);
   }
 
   // flags: Uint32Array with one entry per object (bit 0 hidden, bit 1 selected).
@@ -2059,15 +2123,21 @@ export class Renderer {
   }
 
   // A sun test's own depth map and buffers, so two can be under way at once (Sun exposure, and the
-  // surroundings for thermal comfort). size: the depth map's width and height, in texels.
-  makeSunTest(size) {
+  // surroundings for thermal comfort). size: the depth map's width and height, in texels. see: with
+  // a second map for what lets light through (SUN_SEE_SHADER).
+  makeSunTest(size, see = false) {
     const dev = this.device, U = GPUBufferUsage;
     if (!this.exposurePipe) {
       this.exposurePipe = dev.createComputePipeline({ layout: 'auto', compute: { module: dev.createShaderModule({ code: EXPOSURE_SHADER }), entryPoint: 'main' } });
       this.exposureCmp = dev.createSampler({ compare: 'greater-equal', magFilter: 'linear', minFilter: 'linear' });
     }
     size = Math.min(size, dev.limits.maxTextureDimension2D);
+    const TU = GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING, n = see ? size : 1;
     return {
+      see,
+      seeDepth: dev.createTexture({ size: [n, n], format: DEPTH, usage: TU }),
+      seeTau: dev.createTexture({ size: [n, n], format: 'r16float', usage: TU }),
+      seeBG: null,
       depth: dev.createTexture({ size: [size, size], format: DEPTH, usage: GPUTextureUsage.RENDER_ATTACHMENT | GPUTextureUsage.TEXTURE_BINDING }),
       uni: dev.createBuffer({ size: 256, usage: U.UNIFORM | U.COPY_DST }),
       shadowBuf: dev.createBuffer({ size: 256, usage: U.UNIFORM | U.COPY_DST }),
@@ -2083,7 +2153,7 @@ export class Renderer {
   // or null if the work failed. Calls are queued, one after another, apart from Sun exposure's.
   surroundingsLit(pts, sun, texel) {
     const run = async () => {
-      this.surrTest ??= this.makeSunTest(2048);
+      this.surrTest ??= this.makeSunTest(2048, true);
       if (this.surrPts?.src !== pts) {
         this.freeSunPoints(this.surrPts);
         this.surrPts = this.makeSunPoints(this.surrTest, pts.pos, pts.nrm);
@@ -2092,7 +2162,7 @@ export class Renderer {
       const X = this.surrPts, got = await this.sunTestRun(this.surrTest, X, { dirs: [sun], texel, stop: () => this.surrPts !== X });
       if (!got) return null;
       const out = new Float32Array(got.length);
-      for (let i = 0; i < got.length; i++) out[i] = Math.min(1, got[i] / EXPOSURE_FULL);
+      for (let i = 0; i < got.length; i++) out[i] = Math.min(1, got[i] / SEE_FULL);
       return out;
     };
     this.surrQueue = (this.surrQueue || Promise.resolve()).then(run, run);
@@ -2120,7 +2190,8 @@ export class Renderer {
       { binding: 0, resource: { buffer: T.uni } }, { binding: 1, resource: { buffer: X.pts } },
       { binding: 2, resource: { buffer: X.nrm } }, { binding: 3, resource: { buffer: X.lit } },
       { binding: 4, resource: T.depth.createView() }, { binding: 5, resource: this.exposureCmp },
-      { binding: 6, resource: { buffer: X.acc } }] });
+      { binding: 6, resource: { buffer: X.acc } }, { binding: 7, resource: T.seeDepth.createView() },
+      { binding: 8, resource: T.seeTau.createView() }] });
     return X;
   }
 
@@ -2174,7 +2245,7 @@ export class Renderer {
         m[15] = 1;
         const uni = new Float32Array(28), w = weights?.[di];
         uni.set(m); uni.set([L[0], L[1], L[2], 0], 16); uni.set([t, (1.5 * t) / range, X.n, EXPOSURE_MARGIN / size], 20);
-        if (w) uni.set([w[0], w[1], 0, 0], 24);
+        uni.set([w ? w[0] : 0, w ? w[1] : 0, T.see ? 1 : 0, T.see ? SEE_FULL : EXPOSURE_FULL], 24);
         dev.queue.writeBuffer(T.shadowBuf, 0, m);
         dev.queue.writeBuffer(T.uni, 0, uni);
         if (T.shadowBG?.flags !== this.objFlagsBuf) {
@@ -2185,16 +2256,41 @@ export class Renderer {
         const enc = dev.createCommandEncoder();
         const pass = enc.beginRenderPass({ colorAttachments: [],
           depthStencilAttachment: { view: T.depth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' } });
-        pass.setPipeline(this.shadowPipe);
-        pass.setBindGroup(0, T.shadowBG, [0]);
         this.cull(m);
-        for (const b of this.batches) {
-          if (!b.visible || b.kind !== 'mesh' || !b.castsShadow || !this.seen(b)) continue;
-          pass.setVertexBuffer(0, b.gpu.pos); pass.setVertexBuffer(1, b.gpu.oid);
-          pass.setIndexBuffer(b.gpu.idx, 'uint32');
-          this.drawCells(pass, b);
+        // With the see-through map, every object is drawn into one map or the other by what it lets
+        // through, whatever its look; without, those with a look that casts a shadow.
+        const draw = (p) => {
+          for (const b of this.batches) {
+            if (!b.visible || b.kind !== 'mesh' || (!T.see && !b.castsShadow) || !this.seen(b)) continue;
+            p.setVertexBuffer(0, b.gpu.pos); p.setVertexBuffer(1, b.gpu.oid);
+            p.setIndexBuffer(b.gpu.idx, 'uint32');
+            this.drawCells(p, b);
+          }
+        };
+        if (T.see) {
+          if (T.seeBG?.flags !== this.objFlagsBuf || T.seeBG?.tau !== this.objTauBuf) {
+            T.seeBG = dev.createBindGroup({ layout: this.sunSeeLayout, entries: [
+              { binding: 0, resource: { buffer: T.shadowBuf, size: 64 } }, { binding: 1, resource: { buffer: this.objFlagsBuf } },
+              { binding: 2, resource: { buffer: this.objTauBuf } }] });
+            Object.assign(T.seeBG, { flags: this.objFlagsBuf, tau: this.objTauBuf });
+          }
+          pass.setPipeline(this.sunOpaquePipe);
+          pass.setBindGroup(0, T.seeBG, [0]);
+          draw(pass);
+          pass.end();
+          const see = enc.beginRenderPass({
+            colorAttachments: [{ view: T.seeTau.createView(), clearValue: { r: 1, g: 0, b: 0, a: 1 }, loadOp: 'clear', storeOp: 'store' }],
+            depthStencilAttachment: { view: T.seeDepth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' } });
+          see.setPipeline(this.sunSeePipe);
+          see.setBindGroup(0, T.seeBG, [0]);
+          draw(see);
+          see.end();
+        } else {
+          pass.setPipeline(this.shadowPipe);
+          pass.setBindGroup(0, T.shadowBG, [0]);
+          draw(pass);
+          pass.end();
         }
-        pass.end();
         const cp = enc.beginComputePass();
         cp.setPipeline(this.exposurePipe);
         cp.setBindGroup(0, X.bg);
