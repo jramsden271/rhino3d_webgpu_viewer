@@ -152,6 +152,17 @@ for (const points of [1e4, 1e5]) {
 }
 const circ = exposureSurface([[plot]], { points: 1e4, flip: false, lift: 0, weldTol: 1e-6, within: { x: 50, y: 50, r: 20 } }), nc = circ.pos.length / 3;
 assert.ok(nc > 5e3 && nc < 2e4, `about 10,000 points within the circle (${nc})`);
+// Long thin triangles (a square as a fan from one corner) give several times the estimate at the
+// first spacing, over the cap: the spacing widens until the count is near the one wanted.
+{
+  const p = [0, 0, 0], t = [], k = 100;
+  for (let i = 0; i <= k; i++) p.push(100, (100 * i) / k, 0);
+  for (let i = 0; i < k; i++) p.push(100 - (100 * (i + 1)) / k, 100, 0);
+  for (let i = 1; i < 2 * k + 1; i++) t.push(0, i, i + 1);
+  const fan = { pos: Float32Array.from(p), idx: Uint32Array.from(t) };
+  const a = exposureSurface([[fan]], { points: 1e3, flip: false, lift: 0, weldTol: 1e-6, maxPoints: 2e3 }), n = a.pos?.length / 3;
+  assert.ok(!a.error && n <= 1.4e3 && n >= 1e3 / 1.4, `thin triangles: about 1,000 points, not too many (${a.error || n})`);
+}
 
 console.log('exposure: all checks passed');
 
