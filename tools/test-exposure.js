@@ -152,6 +152,17 @@ for (const points of [1e4, 1e5]) {
 }
 const circ = exposureSurface([[plot]], { points: 1e4, flip: false, lift: 0, weldTol: 1e-6, within: { x: 50, y: 50, r: 20 } }), nc = circ.pos.length / 3;
 assert.ok(nc > 5e3 && nc < 2e4, `about 10,000 points within the circle (${nc})`);
+// Long thin triangles (a square as a fan from one corner) give several times the estimate at the
+// first spacing, over the cap: the spacing widens until the count is near the one wanted.
+{
+  const p = [0, 0, 0], t = [], k = 100;
+  for (let i = 0; i <= k; i++) p.push(100, (100 * i) / k, 0);
+  for (let i = 0; i < k; i++) p.push(100 - (100 * (i + 1)) / k, 100, 0);
+  for (let i = 1; i < 2 * k + 1; i++) t.push(0, i, i + 1);
+  const fan = { pos: Float32Array.from(p), idx: Uint32Array.from(t) };
+  const a = exposureSurface([[fan]], { points: 1e3, flip: false, lift: 0, weldTol: 1e-6, maxPoints: 2e3 }), n = a.pos?.length / 3;
+  assert.ok(!a.error && n <= 1.4e3 && n >= 1e3 / 1.4, `thin triangles: about 1,000 points, not too many (${a.error || n})`);
+}
 
 console.log('exposure: all checks passed');
 
@@ -169,6 +180,25 @@ console.log('exposure: all checks passed');
   assert.ok(near(sky.dhi, 100 * times.length, 1e-9));
   const level = patches.reduce((a, p, i) => a + sky.diffuse[i] * Math.sin((p.alt * Math.PI) / 180), 0);
   assert.ok(near(level, sky.dhi, 1e-6), 'a level surface open to the sky gets all the diffuse');
+  // Reinhart's finer dome: 577 patches, still the whole hemisphere.
+  const fine = skyPatches(90, 'reinhart');
+  assert.strictEqual(fine.length, 577);
+  assert.ok(near(fine.reduce((a, p) => a + p.omega, 0), 2 * Math.PI, 1e-9), 'the finer patches cover the hemisphere');
+  // Perez: a level surface open to the sky still gets all the diffuse; a clear sky is brightest round
+  // the sun, an overcast one brighter overhead than at the horizon.
+  const lvl = (s, ps) => ps.reduce((a, p, i) => a + s.diffuse[i] * Math.sin((p.alt * Math.PI) / 180), 0);
+  for (const ps of [patches, fine]) {
+    const clear = exposureSkyMatrix(times, () => ({ directNormal: 800, diffuseHorizontal: 80 }), london, ps, 'perez');
+    assert.ok(near(lvl(clear, ps), clear.dhi, 1e-6), 'Perez: a level surface open to the sky gets all the diffuse');
+  }
+  const { perezSky } = require('../src/exposure.js');
+  const sun = [0, Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)], z = Math.PI / 3;
+  const towards = (d) => patches.reduce((b, p, i) => (p.dir[0] * d[0] + p.dir[1] * d[1] + p.dir[2] * d[2] > patches[b].dir[0] * d[0] + patches[b].dir[1] * d[1] + patches[b].dir[2] * d[2] ? i : b), 0);
+  const clear = perezSky(patches, sun, z, 800, 80, 172), iSun = towards(sun), iAway = towards([0, -Math.cos(Math.PI / 6), Math.sin(Math.PI / 6)]);
+  assert.ok(clear[iSun] > 5 * clear[iAway], 'Perez: a clear sky is brightest round the sun');
+  const dull = perezSky(patches, sun, z, 0, 150, 172);
+  assert.ok(dull[patches.length - 1] > dull[0], 'Perez: an overcast sky is brighter overhead');
+  assert.strictEqual(perezSky(patches, sun, z, 800, 0, 172), null);
   const st = exposureAreaStats({ pos: Float32Array.from([0, 0, 0, 2, 0, 0, 0, 2, 0]), idx: Uint32Array.from([0, 1, 2]) }, Float32Array.from([3, 3, 6]));
   assert.ok(near(st.area, 2) && near(st.mean, 4) && st.max === 6, 'area statistics');
 }

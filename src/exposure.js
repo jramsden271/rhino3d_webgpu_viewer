@@ -87,47 +87,113 @@ export function exposureSunDirs(times, loc) {
   return dirs;
 }
 
-// The sky dome for irradiance: Tregenza's 145 patches, in bands of 12° of altitude from the
-// horizon (30, 30, 24, 24, 18, 12 and 6 patches round), and a cap at the zenith. Each:
-// { dir (model space, towards it), alt, az (degrees), omega (its solid angle, steradians) }.
+// The sky domes for irradiance (EXPOSURE_DOMES): Tregenza's 145 patches, in 7 bands of 12° of
+// altitude from the horizon (30, 30, 24, 24, 18, 12 and 6 patches round) and a cap at the zenith;
+// or Reinhart's subdivision of it, 577 patches, each band split in two in altitude and each patch
+// in two round (as Radiance's reinhart.cal, MF 2). The sun is counted at the centre of the patch it
+// is in, so the finer dome puts it nearer where it is (within about 3°, not 6°).
+export const EXPOSURE_DOMES = [
+  { id: 'tregenza', mf: 1, label: '145 patches' },
+  { id: 'reinhart', mf: 2, label: '577 patches' },
+];
+// The sky's brightness over the dome (EXPOSURE_SKIES): Perez's all-weather model, brighter round
+// the sun and towards the horizon as the weather says; or even all over (isotropic).
+export const EXPOSURE_SKIES = [
+  { id: 'perez', label: 'Perez' },
+  { id: 'even', label: 'Even' },
+];
+
+// The patches of a sky dome (EXPOSURE_DOMES id). Each: { dir (model space, towards it), alt, az
+// (degrees, of its centre), omega (its solid angle, steradians) }.
 const TREGENZA = [30, 30, 24, 24, 18, 12, 6];
-export function skyPatches(north) {
-  const out = [], rad = Math.PI / 180;
-  TREGENZA.forEach((n, r) => {
-    const a0 = 12 * r, alt = a0 + 6, omega = (2 * Math.PI * (Math.sin((a0 + 12) * rad) - Math.sin(a0 * rad))) / n;
+export function skyPatches(north, dome = 'tregenza') {
+  const mf = (EXPOSURE_DOMES.find((d) => d.id === dome) || EXPOSURE_DOMES[0]).mf;
+  const out = [], rad = Math.PI / 180, band = 90 / (7 * mf + 0.5);
+  for (let r = 0; r < 7 * mf; r++) {
+    const n = TREGENZA[Math.floor(r / mf)] * mf, a0 = band * r, alt = a0 + band / 2;
+    const omega = (2 * Math.PI * (Math.sin((a0 + band) * rad) - Math.sin(a0 * rad))) / n;
     for (let k = 0; k < n; k++) out.push({ alt, az: (360 * k) / n, omega, dir: sunVector((360 * k) / n, alt, north) });
-  });
-  out.push({ alt: 90, az: 0, omega: 2 * Math.PI * (1 - Math.sin(84 * rad)), dir: [0, 0, 1] });
+  }
+  out.push({ alt: 90, az: 0, omega: 2 * Math.PI * (1 - Math.sin((90 - band / 2) * rad)), dir: [0, 0, 1] });
+  return out;
+}
+
+// Perez's all-weather sky (Perez, Seals and Michalsky, 1993), as Radiance's gendaymtx uses it:
+// the coefficients a to e, each x1 + x2·Z + Δ·(x3 + x4·Z), for the 8 bins of sky clearness ε.
+const PEREZ_BINS = [1.065, 1.23, 1.5, 1.95, 2.8, 4.5, 6.2];
+const PEREZ = [
+  [1.3525, -0.2576, -0.269, -1.4366, -0.767, 0.0007, 1.2734, -0.1233, 2.8, 0.6004, 1.2375, 1, 1.8734, 0.6297, 0.9738, 0.2809, 0.0356, -0.1246, -0.5718, 0.9938],
+  [-1.2219, -0.773, 1.4148, 1.1016, -0.2054, 0.0367, -3.9128, 0.9156, 6.975, 0.1774, 6.4477, -0.1239, -1.5798, -0.5081, -1.7812, 0.108, 0.2624, 0.0672, -0.219, -0.4285],
+  [-1.1, -0.2515, 0.8952, 0.0156, 0.2782, -0.1812, -4.5, 1.1766, 24.7219, -13.0812, -37.7, 34.8438, -5, 1.5218, 3.9229, -2.6204, -0.0156, 0.1597, 0.4199, -0.5562],
+  [-0.5484, -0.6654, -0.2672, 0.7117, 0.7234, -0.6219, -5.6812, 2.6297, 33.3389, -18.3, -62.25, 52.0781, -3.5, 0.0016, 1.1477, 0.1062, 0.4659, -0.3296, -0.0876, -0.0329],
+  [-0.6, -0.3566, -2.5, 2.325, 0.2937, 0.0496, -5.6812, 1.8415, 21, -4.7656, -21.5906, 7.2492, -3.5, -0.1554, 1.4062, 0.3988, 0.0032, 0.0766, -0.0656, -0.1294],
+  [-1.0156, -0.367, 1.0078, 1.4051, 0.2875, -0.5328, -3.85, 3.375, 14, -0.9999, -7.1406, 7.5469, -3.4, -0.1078, -1.075, 1.5702, -0.0672, 0.4016, 0.3017, -0.4844],
+  [-1, 0.0211, 0.5025, -0.5119, -0.3, 0.1922, 0.7023, -1.6317, 19, -5, 1.2438, -1.9094, -4, 0.025, 0.3844, 0.2656, 1.0468, -0.3788, -2.4517, 1.4656],
+  [-1.05, 0.0289, 0.426, 0.359, -0.325, 0.1156, 0.7781, 0.0025, 31.0625, -14.5, -46.1148, 55.375, -7.2312, 0.405, 13.35, 0.6234, 1.5, -0.6426, 1.8564, 0.5636],
+];
+
+// The relative brightness of each patch of a Perez sky, for the sun at zenith angle z (radians)
+// in direction s, direct normal and diffuse horizontal radiation dni and dhi (W/m²), on day of the
+// year doy. Into out (one for each patch); null when there is no diffuse.
+export function perezSky(patches, s, z, dni, dhi, doy, out = new Float64Array(patches.length)) {
+  if (!(dhi > 0)) return null;
+  const zd = (z * 180) / Math.PI, z3 = 1.041 * z ** 3;
+  // Air mass (Kasten), the radiation outside the atmosphere, the sky's brightness Δ and clearness ε
+  // (kept within the model's range, as gendaymtx does).
+  const m = 1 / (Math.cos(z) + 0.15 * Math.pow(Math.max(93.885 - zd, 1e-3), -1.253));
+  const i0 = 1367 * (1 + 0.033 * Math.cos((2 * Math.PI * doy) / 365));
+  const delta = Math.min(0.6, Math.max(0.01, (dhi * m) / i0));
+  const eps = Math.min(12.01, Math.max(1, ((dhi + dni) / dhi + z3) / (1 + z3)));
+  let bin = 0;
+  while (bin < PEREZ_BINS.length && eps >= PEREZ_BINS[bin]) bin++;
+  const k = PEREZ[bin], f = (j) => k[j] + k[j + 1] * z + delta * (k[j + 2] + k[j + 3] * z);
+  const a = f(0), b = f(4), e = f(16);
+  const c = bin === 0 ? Math.exp(Math.pow(delta * (k[8] + k[9] * z), k[10])) - k[11] : f(8);
+  const d = bin === 0 ? -Math.exp(delta * (k[12] + k[13] * z)) + k[14] + delta * k[15] : f(12);
+  for (let i = 0; i < patches.length; i++) {
+    const p = patches[i], v = p.dir, cg = Math.max(-1, Math.min(1, v[0] * s[0] + v[1] * s[1] + v[2] * s[2]));
+    const g = Math.acos(cg), ct = Math.max(Math.sin((p.alt * Math.PI) / 180), 0.01);
+    out[i] = Math.max(0, (1 + a * Math.exp(b / ct)) * (1 + c * Math.exp(d * g) + e * cg * cg));
+  }
   return out;
 }
 
 // The cumulative sky over a period: for each patch, the radiation from it summed over the times
 // (W/m², falling square-on on a surface facing it; divide by the count of times for the mean).
 // direct: each time's sun (direct normal radiation) goes to the patch it is in. diffuse: the
-// sky's (diffuse horizontal radiation) spread over the dome as an even (isotropic) sky, so that a
-// level surface with the whole sky in view gets all of it. weatherAt(doy, hour): the weather
-// file's { directNormal, diffuseHorizontal } then, or null. Also the summed diffuse horizontal.
-export function exposureSkyMatrix(times, weatherAt, loc, patches) {
+// sky's (diffuse horizontal radiation) spread over the dome by sky (EXPOSURE_SKIES id: Perez's
+// all-weather sky, or even), so that a level surface with the whole sky in view gets all of it.
+// weatherAt(doy, hour): the weather file's { directNormal, diffuseHorizontal } then, or null.
+// Also the summed diffuse horizontal.
+export function exposureSkyMatrix(times, weatherAt, loc, patches, sky = 'even') {
   const n = patches.length, direct = new Float64Array(n), diffuse = new Float64Array(n), rad = Math.PI / 180;
-  let dhi = 0;
+  const level = patches.map((p) => p.omega * Math.sin(p.alt * rad)), levelSum = level.reduce((a, v) => a + v, 0);
+  const lum = new Float64Array(n);
+  let dhi = 0, even = 0;
   for (const { doy, hour } of times) {
     const w = weatherAt(doy, hour);
     if (!w) continue;
-    dhi += Math.max(0, w.diffuseHorizontal || 0);
-    const dni = Math.max(0, w.directNormal || 0);
-    if (!dni) continue;
-    const p = solarPosition({ ...loc, doy, hour });
-    if (p.altitude <= 0) continue;
-    const s = sunVector(p.azimuth, p.altitude, loc.north);
-    let best = 0, near = -2;
-    for (let i = 0; i < n; i++) {
-      const d = patches[i].dir, c = d[0] * s[0] + d[1] * s[1] + d[2] * s[2];
-      if (c > near) { near = c; best = i; }
+    const h = Math.max(0, w.diffuseHorizontal || 0), dni = Math.max(0, w.directNormal || 0);
+    dhi += h;
+    const p = h || dni ? solarPosition({ ...loc, doy, hour }) : null;
+    const s = p && p.altitude > 0 ? sunVector(p.azimuth, p.altitude, loc.north) : null;
+    if (s && dni) {
+      let best = 0, near = -2;
+      for (let i = 0; i < n; i++) {
+        const d = patches[i].dir, c = d[0] * s[0] + d[1] * s[1] + d[2] * s[2];
+        if (c > near) { near = c; best = i; }
+      }
+      direct[best] += dni;
     }
-    direct[best] += dni;
+    // Perez needs the sun up; with it down (twilight), the sky is taken as even.
+    if (!h || sky !== 'perez' || !s) { even += h; continue; }
+    perezSky(patches, s, (90 - p.altitude) * rad, dni, h, doy, lum);
+    let norm = 0;
+    for (let i = 0; i < n; i++) norm += lum[i] * level[i];
+    if (!(norm > 0)) { even += h; continue; }
+    for (let i = 0; i < n; i++) diffuse[i] += (h * lum[i] * patches[i].omega) / norm;
   }
-  const level = patches.reduce((a, p) => a + p.omega * Math.sin(p.alt * rad), 0);
-  for (let i = 0; i < n; i++) diffuse[i] = (dhi * patches[i].omega) / level;
+  for (let i = 0; i < n; i++) diffuse[i] += (even * patches[i].omega) / levelSum;
   return { direct, diffuse, dhi };
 }
 
@@ -187,8 +253,8 @@ export const exposureSpacingFor = (area, points) => Math.sqrt((POINTS_PER_SQUARE
 // are in model units. within { x, y, r }: only the parts within r of (x, y) in plan (cut to a
 // square round it first, so that a big face is not refined all over). Gives
 // { pos, nrm (Float32Arrays, at the surface), shown (positions lift in front of it), idx, area, spacing }
-// or { error } ('outside': nothing within r).
-export function exposureSurface(objects, { spacing, points = 0, flip, upOnly, lift, weldTol, within = null }) {
+// or { error } ('outside': nothing within r; 'tooMany': more than maxPoints).
+export function exposureSurface(objects, { spacing, points = 0, flip, upOnly, lift, weldTol, within = null, maxPoints = EXPOSURE_MAX_POINTS }) {
   if (!objects.length) return { error: 'empty' };
   const faced = objects.map((list) => {
     const m = Meshes.join(list), step = Math.max(1, Math.floor(m.idx.length / 3 / 2000));
@@ -200,20 +266,33 @@ export function exposureSurface(objects, { spacing, points = 0, flip, upOnly, li
   });
   const joined = Meshes.weld(Meshes.join(faced), weldTol), area = Meshes.area(joined);
   if (!joined.idx.length) return { error: within ? 'outside' : upOnly ? 'noneUp' : 'empty' };
-  if (points) spacing = exposureSpacingFor(within ? areaWithin(joined, within) : area, points);
-  if (exposurePointEstimate(area, spacing) > EXPOSURE_MAX_POINTS * 1.5) return { error: 'tooMany', area };
-  let fine = Meshes.refine(joined, spacing, EXPOSURE_MAX_POINTS);
-  if (!fine) return { error: 'tooMany', area };
-  if (within) fine = Meshes.keepWithin(fine, within.x, within.y, within.r);
-  // Given points, once more at a spacing scaled from the count that came out, if it is well off
-  // (long thin triangles, or how the edges fall, can give twice as many).
-  const n = fine.pos.length / 3;
-  if (points && (n > points * 1.4 || n < points / 1.4)) {
-    const again = Meshes.refine(joined, spacing * Math.sqrt(n / points), EXPOSURE_MAX_POINTS);
-    if (again) {
+  const refine = (s) => {
+    const r = Meshes.refine(joined, s, maxPoints);
+    return r && within ? Meshes.keepWithin(r, within.x, within.y, within.r) : r;
+  };
+  let fine = null;
+  if (!points) {
+    if (exposurePointEstimate(area, spacing) > maxPoints * 1.5) return { error: 'tooMany', area };
+    fine = refine(spacing);
+    if (!fine) return { error: 'tooMany', area };
+  } else {
+    // Given points: the count a spacing gives depends on the triangles. Each edge is halved until it
+    // is short enough, so long thin triangles, or how the edges fall, can give several times the
+    // estimate. Try again at a spacing scaled from the count that came out, while it is well off;
+    // over the cap (the count unknown), at twice the spacing (about a quarter of the points). Keep
+    // the closest to the count wanted.
+    spacing = exposureSpacingFor(within ? areaWithin(joined, within) : area, points);
+    let best = Infinity, bestSpacing = 0;
+    for (let k = 0; k < 6; k++) {
+      const got = refine(spacing);
+      if (!got) { spacing *= 2; continue; }
+      const n = got.pos.length / 3, off = Math.abs(Math.log(n / points));
+      if (!n || off < best) { fine = got; best = off; bestSpacing = spacing; }
+      if (!n || (n <= points * 1.4 && n >= points / 1.4)) break;
       spacing *= Math.sqrt(n / points);
-      fine = within ? Meshes.keepWithin(again, within.x, within.y, within.r) : again;
     }
+    if (!fine) return { error: 'tooMany', area };
+    spacing = bestSpacing;
   }
   if (!fine.idx.length) return { error: 'outside' };
   const m = Meshes.sortVertices(Meshes.splitNormals(fine)), nrm = m.nrm, pos = Float32Array.from(m.pos), shown = new Float32Array(pos.length);

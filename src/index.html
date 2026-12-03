@@ -271,7 +271,9 @@
       <div class="tab-page" role="tabpanel" id="exposurePageSelect" aria-labelledby="exposureTabSelect" data-page="select" data-full>
         <div class="field">
           <div class="field-label"><span>Layers</span><span class="expo-tools"><output id="exposureLayersOut"></output><button class="btn icon" data-pick="layers" aria-pressed="false" title="Pick layers from the model: click this, then objects on them, to add or remove their layers (Esc to stop)" aria-label="Pick layers from the model"><svg viewBox="0 0 24 24"><path d="m14.5 5.5 4 4M16 4l1.6-1.6a1.4 1.4 0 0 1 2 0l2 2a1.4 1.4 0 0 1 0 2L20 8M17 11 7 21H3v-4L13 7"/></svg></button></span></div>
+          <div class="expo-filter"><input type="search" id="exposureLayerFilter" placeholder="Filter layers" aria-label="Filter the layers" title="Show only the layers whose name (with its parent layers) has this in it. Esc clears it"><button class="btn" id="exposureLayersAll" hidden></button></div>
           <div class="expo-list" id="exposureLayers" data-empty="No layers with surfaces"></div>
+          <div class="fine" id="exposureLayersNone" hidden></div>
         </div>
         <div class="field">
           <div class="field-label"><span>Objects</span><span class="expo-tools"><output id="exposureObjectsOut"></output><button class="btn icon" data-pick="objects" aria-pressed="false" title="Pick objects from the model: click this, then objects, to add or remove them (Esc to stop)" aria-label="Pick objects from the model"><svg viewBox="0 0 24 24"><path d="m14.5 5.5 4 4M16 4l1.6-1.6a1.4 1.4 0 0 1 2 0l2 2a1.4 1.4 0 0 1 0 2L20 8M17 11 7 21H3v-4L13 7"/></svg></button></span></div>
@@ -295,6 +297,8 @@
         </div>
         <label class="field-label exposure-inline"><span>Interval</span><select class="exposure-span" id="exposureStep" title="Time between the times tested"></select></label>
         <label class="field-label exposure-inline"><span>Grid spacing</span><select class="exposure-span" id="exposureSpacing" title="Most distance between the points tested on the surfaces. Closer is finer, and slower. Coarse, Medium and Fine aim for about 10k, 100k and 1M points"></select></label>
+        <label class="field-label exposure-inline"><span>Sky</span><select class="exposure-span" id="exposureSky" title="For irradiance: how the sky's diffuse radiation is spread over it. Perez's all-weather sky is brighter round the sun and towards the horizon, as the weather file says; Even spreads it evenly"></select></label>
+        <label class="field-label exposure-inline"><span>Sky dome</span><select class="exposure-span" id="exposureDome" title="For irradiance: the patches the sky is split into: 145 (Tregenza) or 577 (Reinhart). The sun is counted at the centre of the patch it is in, so the finer dome (577 patches) puts it within about 3° of where it is, not 6°, for sharper shadow edges. Its part of the run takes about three times as long"></select></label>
         <label class="check" title="Recalculate as soon as anything changes. Off: the results stay as they are; tick it again to bring them up to date"><input type="checkbox" id="exposureAuto"> Update automatically</label>
       </div>
       <div class="tab-page" role="tabpanel" id="exposurePageResults" aria-labelledby="exposureTabResults" data-page="results" hidden>
