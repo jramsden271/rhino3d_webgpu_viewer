@@ -247,6 +247,12 @@ export function windMapTops(G, tops, mn, mx) {
   return out;
 }
 
+// The grid column under (x, y) (model units), or -1 outside the grid.
+export function windColumnAt(G, x, y) {
+  const i = Math.floor((x * G.dir[0] + y * G.dir[1] - G.s0) / G.cell), j = Math.floor((x * G.left[0] + y * G.left[1] - G.t0) / G.cell);
+  return i < 0 || j < 0 || i >= G.nx || j >= G.ny ? -1 : i + G.nx * j;
+}
+
 // The map the results are drawn on: a point on the surface in each column with one (lifted a little),
 // joined into triangles except across steps (a building's edge). tops: windMapTops.
 export function windMapMesh(G, tops, lift) {
@@ -374,6 +380,7 @@ export function createWindTool(app) {
     app.renderer?.setWindMap(null);
     app.renderer?.setWindShell(null);
     sync();
+    app.hoverRefresh?.();
   }
 
   // What the solver sees: the solid cells' outside, while asked for.
@@ -395,6 +402,7 @@ export function createWindTool(app) {
     for (let i = 0; i < v.length; i++) v[i] = Number.isFinite(r.mapTops[i]) ? r.ratio[i] * k : 1e30;
     renderer.setWindMap(undefined, null, v, ColourScales.ramp(scale()));
     sync();
+    app.hoverRefresh?.();
   }
   const scale = () => ColourScales.preferred(W.show === 'speed' && wind() ? 'windSpeed' : 'windRatio');
 
@@ -463,7 +471,7 @@ export function createWindTool(app) {
   function bind() {
     $('windClose').addEventListener('click', () => W.panel && toggle());
     $('windHelp').addEventListener('click', help);
-    $('windOn').addEventListener('change', (e) => { W.on = e.target.checked; sync(); app.redraw(); });
+    $('windOn').addEventListener('change', (e) => { W.on = e.target.checked; sync(); app.redraw(); app.hoverRefresh?.(); });
     $('windSolids').addEventListener('change', (e) => { W.solids = e.target.checked; syncShell(); sync(); });
     $('windSource').addEventListener('change', (e) => { W.source = e.target.value; recolour(); sync(); });
     $('windDir').addEventListener('input', (e) => { W.dir = +e.target.value; sync(); });
@@ -482,8 +490,21 @@ export function createWindTool(app) {
     });
   }
 
+  // For the readout under the cursor: what the map holds at p (model units, on a surface), as a
+  // section of the card, or null where it is not drawn (off the grid, or on a wall).
+  function readAt(p) {
+    const r = W.run;
+    if (!r?.ratio || !W.on) return null;
+    const c = windColumnAt(r.grid, p[0], p[1]), top = c < 0 ? NaN : r.mapTops[c], ratio = c < 0 ? NaN : r.ratio[c];
+    if (!Number.isFinite(top) || !Number.isFinite(ratio) || Math.abs(p[2] - top) > 1.5 * r.grid.cell) return null;
+    const w = wind(), mps = w ? ratio * w.speed * windOpen(r.terrain) : null, speedOn = W.show === 'speed' && mps != null;
+    const rows = [{ label: 'Speed ratio', value: `${ratio.toFixed(2)} × open ground`, on: !speedOn, swatch: speedOn ? null : ColourScales.css(scale(), ratio) }];
+    if (mps != null) rows.push({ label: 'Wind speed', value: `${mps.toFixed(1)} m/s`, on: speedOn, swatch: speedOn ? ColourScales.css(scale(), mps) : null });
+    return { title: 'Wind (CFD-lite)', rows, foot: `Wind from ${compass16(r.from)}, ${WIND_PEDESTRIAN} m up` };
+  }
+
   return {
-    state: W, bind, toggle, sync, reset, recolour,
+    state: W, bind, toggle, sync, reset, recolour, readAt,
     // For each frame: whether the results are drawn.
     shown: () => !!(W.run?.ratio && W.on),
     shellShown: () => !!(W.solids && W.run?.shell),

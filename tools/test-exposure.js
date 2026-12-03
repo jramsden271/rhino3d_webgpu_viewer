@@ -164,6 +164,25 @@ assert.ok(nc > 5e3 && nc < 2e4, `about 10,000 points within the circle (${nc})`)
   assert.ok(!a.error && n <= 1.4e3 && n >= 1e3 / 1.4, `thin triangles: about 1,000 points, not too many (${a.error || n})`);
 }
 
+// The nearest point, for the readout under the cursor: as found by checking every point.
+{
+  const { exposurePointIndex } = require('../src/exposure.js');
+  const a = exposureSurface([[plot]], { points: 1e4, flip: false, lift: 0, weldTol: 1e-6 }), ix = exposurePointIndex(a, a.spacing);
+  let seed = 7;
+  const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+  for (let t = 0; t < 200; t++) {
+    const p = [rnd() * 100, rnd() * 100, (rnd() - 0.5) * a.spacing];
+    let best = -1, bd = Infinity;
+    for (let v = 0; v < a.pos.length / 3; v++) {
+      const d = Math.hypot(a.pos[v * 3] - p[0], a.pos[v * 3 + 1] - p[1], a.pos[v * 3 + 2] - p[2]);
+      if (d < bd) { bd = d; best = v; }
+    }
+    const got = ix.nearest(p, a.spacing);
+    assert.ok(bd > a.spacing ? got === -1 : Math.hypot(a.pos[got * 3] - p[0], a.pos[got * 3 + 1] - p[1], a.pos[got * 3 + 2] - p[2]) === bd, `nearest point to ${p}`);
+  }
+  assert.strictEqual(ix.nearest([50, 50, 3 * a.spacing], a.spacing), -1, 'nothing within reach');
+}
+
 console.log('exposure: all checks passed');
 
 // The sky dome: Tregenza's 145 patches cover the hemisphere; the cumulative sky puts each time's
