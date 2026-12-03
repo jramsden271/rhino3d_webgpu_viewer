@@ -253,8 +253,8 @@ export const exposureSpacingFor = (area, points) => Math.sqrt((POINTS_PER_SQUARE
 // are in model units. within { x, y, r }: only the parts within r of (x, y) in plan (cut to a
 // square round it first, so that a big face is not refined all over). Gives
 // { pos, nrm (Float32Arrays, at the surface), shown (positions lift in front of it), idx, area, spacing }
-// or { error } ('outside': nothing within r).
-export function exposureSurface(objects, { spacing, points = 0, flip, upOnly, lift, weldTol, within = null }) {
+// or { error } ('outside': nothing within r; 'tooMany': more than maxPoints).
+export function exposureSurface(objects, { spacing, points = 0, flip, upOnly, lift, weldTol, within = null, maxPoints = EXPOSURE_MAX_POINTS }) {
   if (!objects.length) return { error: 'empty' };
   const faced = objects.map((list) => {
     const m = Meshes.join(list), step = Math.max(1, Math.floor(m.idx.length / 3 / 2000));
@@ -266,20 +266,33 @@ export function exposureSurface(objects, { spacing, points = 0, flip, upOnly, li
   });
   const joined = Meshes.weld(Meshes.join(faced), weldTol), area = Meshes.area(joined);
   if (!joined.idx.length) return { error: within ? 'outside' : upOnly ? 'noneUp' : 'empty' };
-  if (points) spacing = exposureSpacingFor(within ? areaWithin(joined, within) : area, points);
-  if (exposurePointEstimate(area, spacing) > EXPOSURE_MAX_POINTS * 1.5) return { error: 'tooMany', area };
-  let fine = Meshes.refine(joined, spacing, EXPOSURE_MAX_POINTS);
-  if (!fine) return { error: 'tooMany', area };
-  if (within) fine = Meshes.keepWithin(fine, within.x, within.y, within.r);
-  // Given points, once more at a spacing scaled from the count that came out, if it is well off
-  // (long thin triangles, or how the edges fall, can give twice as many).
-  const n = fine.pos.length / 3;
-  if (points && (n > points * 1.4 || n < points / 1.4)) {
-    const again = Meshes.refine(joined, spacing * Math.sqrt(n / points), EXPOSURE_MAX_POINTS);
-    if (again) {
+  const refine = (s) => {
+    const r = Meshes.refine(joined, s, maxPoints);
+    return r && within ? Meshes.keepWithin(r, within.x, within.y, within.r) : r;
+  };
+  let fine = null;
+  if (!points) {
+    if (exposurePointEstimate(area, spacing) > maxPoints * 1.5) return { error: 'tooMany', area };
+    fine = refine(spacing);
+    if (!fine) return { error: 'tooMany', area };
+  } else {
+    // Given points: the count a spacing gives depends on the triangles. Each edge is halved until it
+    // is short enough, so long thin triangles, or how the edges fall, can give several times the
+    // estimate. Try again at a spacing scaled from the count that came out, while it is well off;
+    // over the cap (the count unknown), at twice the spacing (about a quarter of the points). Keep
+    // the closest to the count wanted.
+    spacing = exposureSpacingFor(within ? areaWithin(joined, within) : area, points);
+    let best = Infinity, bestSpacing = 0;
+    for (let k = 0; k < 6; k++) {
+      const got = refine(spacing);
+      if (!got) { spacing *= 2; continue; }
+      const n = got.pos.length / 3, off = Math.abs(Math.log(n / points));
+      if (!n || off < best) { fine = got; best = off; bestSpacing = spacing; }
+      if (!n || (n <= points * 1.4 && n >= points / 1.4)) break;
       spacing *= Math.sqrt(n / points);
-      fine = within ? Meshes.keepWithin(again, within.x, within.y, within.r) : again;
     }
+    if (!fine) return { error: 'tooMany', area };
+    spacing = bestSpacing;
   }
   if (!fine.idx.length) return { error: 'outside' };
   const m = Meshes.sortVertices(Meshes.splitNormals(fine)), nrm = m.nrm, pos = Float32Array.from(m.pos), shown = new Float32Array(pos.length);
