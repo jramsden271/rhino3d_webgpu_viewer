@@ -156,6 +156,17 @@ export const Recent = {
     });
   },
 
+  // A project opened again: it moves to the top, opened now.
+  touch(projectId) {
+    if (!this.supported) return Promise.resolve();
+    return this.serial(async () => {
+      const list = await this.list(), project = list.find((p) => p.id === projectId);
+      if (!project) return;
+      project.opened = Date.now();
+      await this.save([project, ...list.filter((p) => p !== project)]);
+    });
+  },
+
   // A 3dm file added to a project: it joins the project's files, and so its view.
   attach(projectId, handle, file) {
     if (!this.supported || !handle) return Promise.resolve(null);

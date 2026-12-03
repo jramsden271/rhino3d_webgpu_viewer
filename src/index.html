@@ -35,7 +35,7 @@
       <button class="btn toggle" data-act="time" title="Time: the time of day for the sun and the weather"><svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path class="clock-h" d="M12 12V7.6"/><path class="clock-m" d="M12 12V5.6"/></svg><span id="timeLabel">Time</span></button>
     </span>
     <button class="btn icon wx-btn" id="btnWeather" title="Weather data source" aria-label="Weather data source"><svg viewBox="0 0 24 24" aria-hidden="true"><g class="sun"><circle cx="15" cy="9" r="3.6"/><path d="M15 2.6v1.2M20.4 4.6l-.85.85M21.4 9h-1.2M9.6 4.6l.85.85"/></g><path class="cloud" d="M6.8 20h8.7a3.6 3.6 0 0 0 .3-7.2 5 5 0 0 0-9.5 1.4A2.9 2.9 0 0 0 6.8 20Z"/></svg></button>
-    <button class="btn icon res-btn" id="btnResultsFiles" title="Attach files: weather (EPW) and results files" aria-label="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4v12.5a4 4 0 0 1-8 0V7a2.5 2.5 0 0 1 5 0v8"/></svg></button>
+    <button class="btn icon res-btn" id="btnResultsFiles" title="Attach files: weather (EPW) and results files" aria-label="Attach files"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M16 4v12.5a4 4 0 0 1-8 0V7a2.5 2.5 0 0 1 5 0v8"/></svg><span class="msg-count quiet" id="attachCount" hidden></span></button>
     <button class="btn icon msg-btn" id="btnMessages" title="No messages" aria-label="Messages" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9.5a6 6 0 0 1 12 0c0 5.5 2.5 7.5 2.5 7.5h-17S6 15 6 9.5Z"/><path d="M10 20.5a2.3 2.3 0 0 0 4 0"/></svg><span class="msg-count" id="msgCount" hidden></span></button>
     <input type="file" id="fileInput" accept=".3dm" hidden>
   </header>
