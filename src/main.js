@@ -3519,7 +3519,8 @@ function readMapAt(h) {
 }
 
 // Readouts under the cursor (hover.js): one card, with what each widget's results hold at the
-// surface under the mouse. Quiet while the view is moved, something is picked, or walking or driving.
+// surface under the mouse, in every view, walking and driving too. Quiet while the view is dragged or
+// something is picked.
 var hover = null; // var: refreshes may come before bindHover runs
 function bindHover() {
   hover = createHover({ canvas, el: $('hoverCard'), setHtml, escapeHtml,
@@ -3529,7 +3530,7 @@ function bindHover() {
       s.pickMaps = maps;
       return renderer.pick(...toDevice(at), camera.viewProj(), s);
     },
-    quiet: () => !model || moving() || !!drag || pointers.size > 0 || choosingStart() || !!expo.picking || !!state.person.placing || !!measureTool.state.picking,
+    quiet: () => !model || !!drag || pointers.size > 0 || choosingStart() || !!expo.picking || !!state.person.placing || !!measureTool.state.picking,
   });
   hover.add('exposure', { order: 10, live: () => !!(expo.on && expo.shown && expo.res), read: readExposureAt });
   hover.add('wind', { order: 20, live: () => windTool.shown(), read: (h) => (h.id !== undefined ? windTool.readAt(h.p) : null) });
