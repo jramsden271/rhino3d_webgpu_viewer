@@ -627,15 +627,18 @@ body.walking .walk-frame { display: block; }
 .res-ticks span.first { transform: none; }
 .res-ticks span.last { transform: translateX(-100%); }
 .layer-row input[type="radio"] { flex: none; margin: 0; accent-color: var(--accent); cursor: pointer; }
-.map-hover { position: fixed; z-index: 20; pointer-events: none; padding: 8px 10px; font-size: 12px; min-width: 170px; max-width: 280px; display: flex; flex-direction: column; gap: 4px; border-radius: 8px; }
-.map-hover[hidden] { display: none; }
-.map-hover .head { font-weight: 600; }
-.map-hover .band { color: var(--muted); }
-.map-hover .row { display: flex; align-items: center; gap: 6px; color: var(--muted); }
-.map-hover .row.on { color: var(--text); font-weight: 600; }
-.map-hover .row i { flex: none; width: 10px; height: 10px; border-radius: 2px; }
-.map-hover .row span { flex: 1; }
-.map-hover .row b { font-weight: inherit; font-variant-numeric: tabular-nums; white-space: nowrap; }
+/* The readout under the cursor (hover.js): one section for each widget with results there. */
+.hover-card { position: fixed; z-index: 20; pointer-events: none; padding: 8px 10px; font-size: 12px; min-width: 170px; max-width: 280px; display: flex; flex-direction: column; gap: 6px; border-radius: 8px; }
+.hover-card[hidden] { display: none; }
+.hover-card .sec { display: flex; flex-direction: column; gap: 4px; }
+.hover-card .sec + .sec { border-top: 1px solid var(--border); padding-top: 6px; }
+.hover-card .head { font-weight: 600; }
+.hover-card .band { color: var(--muted); }
+.hover-card .row { display: flex; align-items: center; gap: 6px; color: var(--muted); }
+.hover-card .row.on { color: var(--text); font-weight: 600; }
+.hover-card .row i { flex: none; width: 10px; height: 10px; border-radius: 2px; }
+.hover-card .row span { flex: 1; }
+.hover-card .row b { font-weight: inherit; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .loc-actions { display: flex; align-items: center; gap: 12px; }
 .loc-actions .link { font-size: 12px; }
 .loc-actions .link[hidden], .loc-actions[hidden] { display: none; }

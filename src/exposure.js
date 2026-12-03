@@ -197,6 +197,41 @@ export function exposureSkyMatrix(times, weatherAt, loc, patches, sky = 'even') 
   return { direct, diffuse, dhi };
 }
 
+// Finding the point of a surface (from exposureSurface) nearest a place, for the readout under the
+// cursor: its points hashed into cubes the size of cell (model units; the grid spacing suits).
+// nearest(p, maxDist) gives the index of the nearest point within maxDist of p (which must be at most
+// cell), or -1.
+export function exposurePointIndex({ pos }, cell) {
+  // A spatial hash in typed arrays (quick to build for millions of points): each cube's points are
+  // in one bucket, which other cubes may share (their points are further off, so no harm).
+  const n = pos.length / 3;
+  let size = 1;
+  while (size < 2 * n) size *= 2;
+  const mask = size - 1, hash = (i, j, k) => (Math.imul(i, 73856093) ^ Math.imul(j, 19349663) ^ Math.imul(k, 83492791)) & mask;
+  const at = (v) => hash(Math.floor(pos[v * 3] / cell), Math.floor(pos[v * 3 + 1] / cell), Math.floor(pos[v * 3 + 2] / cell));
+  const start = new Uint32Array(size + 1), items = new Uint32Array(n), keys = new Uint32Array(n);
+  for (let v = 0; v < n; v++) start[(keys[v] = at(v)) + 1]++;
+  for (let b = 0; b < size; b++) start[b + 1] += start[b];
+  const fill = start.slice(0, size);
+  for (let v = 0; v < n; v++) items[fill[keys[v]]++] = v;
+  return {
+    nearest(p, maxDist) {
+      const ci = Math.floor(p[0] / cell), cj = Math.floor(p[1] / cell), ck = Math.floor(p[2] / cell), seen = new Set();
+      let best = -1, bd = maxDist * maxDist;
+      for (let i = ci - 1; i <= ci + 1; i++) for (let j = cj - 1; j <= cj + 1; j++) for (let k = ck - 1; k <= ck + 1; k++) {
+        const b = hash(i, j, k);
+        if (seen.has(b)) continue;
+        seen.add(b);
+        for (let s = start[b]; s < start[b + 1]; s++) {
+          const v = items[s], d = (pos[v * 3] - p[0]) ** 2 + (pos[v * 3 + 1] - p[1]) ** 2 + (pos[v * 3 + 2] - p[2]) ** 2;
+          if (d <= bd) { bd = d; best = v; }
+        }
+      }
+      return best;
+    },
+  };
+}
+
 // Area-weighted statistics of values at a surface's points: { area, mean, max }.
 export function exposureAreaStats({ pos, idx }, values) {
   let area = 0, sum = 0, max = 0;
