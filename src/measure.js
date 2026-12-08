@@ -4,7 +4,8 @@
 // widget); while picking it is Cancel; with a result it is Clear, which goes back to Measure.
 // Picking: the cursor's marker snaps to the surface under it (as when placing a person or a lamp),
 // the first click sets one end and the second the other. While the second is chosen, a line runs
-// from the first to the marker. The result stays, drawn on the model as a line with its length
+// from the first to the marker, with its length just above the marker; with Shift held, the second
+// end keeps to an axis (x, y or z) through the first. The result stays, drawn on the model as a line with its length
 // beside it, until cleared, the widget is closed or the model changes. Lengths are in the model's units.
 
 // Each unit's symbol and the decimal places shown (about a millimetre, or a hundredth of an inch).
@@ -22,7 +23,8 @@ export function formatLength(v, units) {
 // ctx: { $, model (getter), pickAt(e) → Promise<{ p } | null>, toScreen(p) → [x, y] | null,
 //   hoverPoint() → the marker's point while picking, or null, canPick() → false while walking or
 //   driving, onPicking(on) (the viewer's marker, hint and other pickers), redraw, Dialog,
-//   setToolOpen(open) }
+//   setToolOpen(open), viewRay(at) → { o, d } the line of sight through a screen point,
+//   cursor() → the cursor's { clientX, clientY } over the view, or null, shift() → Shift is held }
 export function createMeasureTool(ctx) {
   const { $ } = ctx;
   const S = { panel: false, picking: false, a: null, b: null };
@@ -60,8 +62,42 @@ export function createMeasureTool(ctx) {
     ctx.redraw();
   }
 
+  // With Shift held, the second end keeps to an axis: of the lines through the first end along x, y
+  // and z, the point on one of them nearest the line of sight through the cursor, taking the line that
+  // passes nearest the cursor on screen. Null if none can be found (each runs along the line of sight).
+  function axisPoint(at) {
+    const { o, d } = ctx.viewRay(at), a = S.a;
+    const dot = (u, v) => u[0] * v[0] + u[1] * v[1] + u[2] * v[2];
+    const w = [o[0] - a[0], o[1] - a[1], o[2] - a[2]], dd = dot(d, d), dw = dot(d, w);
+    let best = null, bestGap = Infinity;
+    for (let k = 0; k < 3; k++) {
+      // The nearest points of the line of sight (o + s d) and the axis (a + t e_k).
+      const b = d[k], den = dd - b * b;
+      if (den < 1e-12 * dd) continue;
+      const t = (dd * w[k] - b * dw) / den, p = a.slice();
+      p[k] += t;
+      const sp = ctx.toScreen(p);
+      if (!sp) continue;
+      const gap = Math.hypot(sp[0] - at.clientX, sp[1] - at.clientY);
+      if (gap < bestGap) { bestGap = gap; best = p; }
+    }
+    return best;
+  }
+
+  // While the second end is chosen: where it would be, at the marker or, with Shift held, on an axis.
+  function liveEnd() {
+    if (!S.picking || !S.a) return null;
+    const at = ctx.cursor();
+    return ctx.shift() && at ? axisPoint(at) : ctx.hoverPoint();
+  }
+
   // A click on the model while picking: the next end.
   function clickAt(e) {
+    if (S.a && e.shiftKey) {
+      const p = axisPoint(e);
+      if (p) { token++; S.b = p; setPicking(false); sync(); ctx.redraw(); }
+      return;
+    }
     const t = ++token;
     ctx.pickAt(e).then((h) => {
       if (t !== token || !h || !S.picking) return;
@@ -119,10 +155,10 @@ export function createMeasureTool(ctx) {
   // second end is chosen.
   function position() {
     const svg = $('measureOverlay'), label = $('measureLabel');
-    const b = S.b || (S.picking && S.a ? ctx.hoverPoint() : null);
+    const b = S.b || liveEnd(), axis = !S.b && !!b && ctx.shift(); // axis: the end kept to an axis, shown by its dot
     const pa = S.a && ctx.toScreen(S.a), pb = b && ctx.toScreen(b);
     svg.toggleAttribute('hidden', !pa); // an SVG element has no hidden property
-    label.hidden = !(pa && pb && S.b);
+    label.hidden = !(pa && pb);
     if (!pa) return;
     const set = (el, attrs) => { for (const k in attrs) el.setAttribute(k, attrs[k]); };
     const line = { x1: pa[0], y1: pa[1], x2: pb ? pb[0] : pa[0], y2: pb ? pb[1] : pa[1] };
@@ -130,17 +166,21 @@ export function createMeasureTool(ctx) {
     const [ca, cb] = svg.querySelectorAll('circle.end');
     set(ca, { cx: pa[0], cy: pa[1] });
     set(cb, { cx: line.x2, cy: line.y2 });
-    cb.style.display = pb && S.b ? '' : 'none';
+    cb.style.display = pb && (S.b || axis) ? '' : 'none';
     for (const el of svg.querySelectorAll('line')) el.style.display = pb ? '' : 'none';
     if (!label.hidden) {
-      label.textContent = formatLength(parts(S.a, S.b).d, ctx.model?.units);
-      label.style.transform = `translate(${(pa[0] + pb[0]) / 2}px, ${(pa[1] + pb[1]) / 2}px) translate(-50%, -140%)`;
+      label.textContent = formatLength(parts(S.a, b).d, ctx.model?.units);
+      // A result: by the middle of its line. While the second end is chosen: just above the marker,
+      // following the cursor.
+      label.style.transform = S.b
+        ? `translate(${(pa[0] + pb[0]) / 2}px, ${(pa[1] + pb[1]) / 2}px) translate(-50%, -140%)`
+        : `translate(${pb[0]}px, ${pb[1]}px) translate(-50%, calc(-100% - 14px))`;
     }
   }
 
   function help() {
     ctx.Dialog.open({ title: 'Measure', html: true, width: 400, body: `<p>The distance between two points on the model, in the model’s units.</p>
-      <p>Press <b>Measure</b>, then click two points: each snaps to the surface under the cursor. The straight-line distance shows in the widget and on the model, with its horizontal and vertical parts.</p>
+      <p>Press <b>Measure</b>, then click two points: each snaps to the surface under the cursor. Hold <kbd>Shift</kbd> for the second point to keep it straight along x, y or z from the first, whichever is nearest the cursor. The straight-line distance shows in the widget and on the model, with its horizontal and vertical parts.</p>
       <p>While picking, the button is <b>Cancel</b> (or press <kbd>Esc</kbd>); with a measurement, it is <b>Clear</b>, which clears it ready to measure again. Drag to move the view while picking.</p>` });
   }
 

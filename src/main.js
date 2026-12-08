@@ -4362,15 +4362,17 @@ var windTool = createWindTool({ // var: the hooks below may run before this line
 
 // The Measure widget (measure.js). Picking uses the marker that shows where a person would be placed.
 var measureTool = createMeasureTool({ // var: as windTool
-  $, get model() { return model; }, pickAt, toScreen, Dialog, redraw,
+  $, get model() { return model; }, pickAt, toScreen, viewRay, Dialog, redraw,
   hoverPoint: () => state.walkMarker?.p ?? null,
+  cursor: () => hoverAt,
+  shift: () => shiftDown,
   canPick: () => !moving(),
   onPicking: (on) => {
     canvas.classList.toggle('measuring', on);
     if (on) {
       setPersonPlacing(false);
       setExposurePicking(false);
-      $('walkPlaceHint').innerHTML = 'Click two points to measure between · drag to move the view · <kbd>Esc</kbd> to cancel';
+      $('walkPlaceHint').innerHTML = 'Click two points to measure between · hold <kbd>Shift</kbd> to keep to an axis · drag to move the view · <kbd>Esc</kbd> to cancel';
       $('walkPlaceHint').hidden = false;
       if (hoverAt) showWalkMarker(hoverAt);
       canvas.focus();
@@ -5738,6 +5740,14 @@ function toScreen(p) {
 
 // Where the line of sight through a screen point meets the level plane at height z, or null.
 function levelPoint(e, z) {
+  const { o, d } = viewRay(e);
+  if (Math.abs(d[2]) < 1e-9) return null;
+  const k = (z - o[2]) / d[2];
+  return k > 0 ? V3.add(o, V3.scale(d, k)) : null;
+}
+
+// The line of sight through a screen point: { o (where it starts), d (its direction, not unit) }.
+function viewRay(e) {
   const r = canvas.getBoundingClientRect(), nx = ((e.clientX - r.left) / r.width) * 2 - 1, ny = 1 - ((e.clientY - r.top) / r.height) * 2;
   const c = camera, aspect = r.width / r.height;
   let o = c.eye, d;
@@ -5748,9 +5758,7 @@ function levelPoint(e, z) {
     const t = Math.tan(c.fov / 2);
     d = V3.add(c.forward, V3.add(V3.scale(c.right, nx * t * aspect), V3.scale(c.up, ny * t)));
   }
-  if (Math.abs(d[2]) < 1e-9) return null;
-  const k = (z - o[2]) / d[2];
-  return k > 0 ? V3.add(o, V3.scale(d, k)) : null;
+  return { o, d };
 }
 
 // The person under a screen point, or null: the nearest of those whose line from their feet to
@@ -7437,7 +7445,7 @@ function bindUi() {
   bindPersonPanel();
   bindHover();
   window.addEventListener('keydown', onKey);
-  const setShift = (on) => { if (shiftDown !== on) { shiftDown = on; syncWalkPanel(); } };
+  const setShift = (on) => { if (shiftDown !== on) { shiftDown = on; syncWalkPanel(); if (measureTool.state.picking) redraw(); } };
   window.addEventListener('keydown', (e) => { if (e.key === 'Shift') setShift(true); });
   window.addEventListener('keyup', (e) => { if (e.key === 'Shift') setShift(false); walker.key(e, false); driver.key(e, false); });
   window.addEventListener('blur', () => { setShift(false); walker.blur(); driver.blur(); });
