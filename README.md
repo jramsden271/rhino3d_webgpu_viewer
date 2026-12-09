@@ -1090,6 +1090,14 @@ Files up to a few hundred MB load fine. Above 150 MB the viewer switches to the 
 runs out of memory. As a guide, a 494 MB masterplan (2.5 million triangles, 3,900 block
 instances) loads in about 15 seconds.
 
+Hiding objects makes a large model quicker to move around, as turning layers off does: what is
+hidden is left out of the draws (the view, the shadows, ambient occlusion and picking), so it costs
+memory but no drawing. On a 180 MB masterplan (1.6 million triangles, 15 million vertices) on a
+laptop's built-in graphics, the GPU's time for a frame fell from about 50 ms to 9 ms with
+everything hidden; before, hidden objects were still drawn, only off screen. Where hidden and
+shown objects are finely mixed in one part of the model, that part is drawn whole and the hidden
+objects are dropped in the drawing instead, so a scattered selection gains less.
+
 Models far from the origin (e.g. on British National Grid coordinates) are re-centred in
 double precision before conversion, so there is no jitter when zoomed in.
 
@@ -1216,7 +1224,7 @@ src/index.html, style.css  page and UI
 src/magicblocks.js       magic block library and how an instance is placed
 src/hatch.js             hatches filled: their boundary curves read from the hatch's encoding, triangulated
 src/extract.js           .3dm -> GPU batches (colours, blocks, curves, edges), sorted into grid cells so each view draws only the cells it can see; each object's outline, for selecting by shape
-src/renderer.js          WebGPU renderer (reverse-Z depth, 4x MSAA, GPU picking, cascaded shadows)
+src/renderer.js          WebGPU renderer (reverse-Z depth, 4x MSAA, GPU picking, cascaded shadows); hidden objects left out of the draws
 src/sun.js               solar position, sun direction and colour
 src/mesh.js              meshes made for analysis: join, weld, split long edges, normals
 src/exposure.js          sun exposure: the times in a period, and the surface to test from a layer

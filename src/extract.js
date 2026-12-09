@@ -63,22 +63,32 @@ class Batcher {
 
   // Each batch's geometry goes in order of grid cell, with b.ranges saying where each cell's part is
   // ([first index or vertex, count, cell] in turn), so a view can draw only the cells it can see.
-  // The cells' boxes are in batches.cells, shared by all the batches.
+  // The cells' boxes are in batches.cells, shared by all the batches. Within a cell each object's
+  // geometry is one run or a few: b.spans lists them ([first, count, object] in turn) and
+  // b.rangeSpans where each range's runs start (with the end after the last), so the renderer can
+  // leave hidden objects out of its draws.
   finish() {
     const all = this.done.concat([...this.open.values()]).filter((a) => a.nv > 0);
     const cells = chunkCells(all);
     const batches = all.map((a) => {
       const b = { kind: a.kind, layers: a.layers, layer: a.layer, color: a.color, mat: a.mat, vc: a.vc, cls: a.cls, matSet: a.matSet,
         cLayer: a.cLayer, cMatLayer: a.cMatLayer, mLayer: a.mLayer, count: a.ni || a.nv };
-      const parts = a.pieces.sort((p, q) => p.cell - q.cell), ranges = [];
+      const parts = a.pieces.sort((p, q) => p.cell - q.cell), ranges = [], spans = [], rangeSpans = [];
       let first = 0, last = -1;
       for (const p of parts) {
         const n = a.ni ? p.idx.length : p.pos.length / 3;
         if (p.cell === last) ranges[ranges.length - 2] += n;
-        else ranges.push(first, n, p.cell);
+        else { rangeSpans.push(spans.length / 3); ranges.push(first, n, p.cell); }
+        // A run of the same object, straight after the last in the same cell, joins it.
+        const oid = p.oid[0], k = spans.length;
+        if (n && p.cell === last && k && spans[k - 1] === oid && spans[k - 3] + spans[k - 2] === first) spans[k - 2] += n;
+        else if (n) spans.push(first, n, oid);
         first += n; last = p.cell;
       }
+      rangeSpans.push(spans.length / 3);
       b.ranges = Uint32Array.from(ranges);
+      b.spans = Uint32Array.from(spans);
+      b.rangeSpans = Uint32Array.from(rangeSpans);
       b.position = concat(Float32Array, parts.map((p) => p.pos), a.nv * 3);
       b.objectId = concat(Uint32Array, parts.map((p) => p.oid), a.nv);
       if (a.kind === 'mesh') {
