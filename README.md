@@ -283,7 +283,7 @@ walls and roofs look less like a CAD model:
   weathering streaks run);
 - a fine grain that shows close up;
 - highlights that break up across a surface instead of shining evenly (visible on layers
-  given some gloss).
+  with a glossy energy material, such as metal).
 
 The variation is worked out in 3D at each point, in metres, so it needs no texture coordinates
 and looks the same scale in any model units. Fine detail fades out as it gets smaller than a
@@ -292,14 +292,17 @@ use the same noise for their larger-scale variation, so it also wraps evenly ove
 embankments.
 
 The **Magic ✨** item in the render mode menu turns magic materials on and off, natural variation
-included. When off, everything renders with its plain material colour. Clay view shows only the
-magic water, and leaves everything else in clay.
+included. When off, the effects go, and so do the colours a layer takes from its magic material
+(its energy material's, below): everything renders with its plain material colour. Energy
+materials are not changed. Clay view shows only the magic water, and leaves everything else in
+clay.
 
-The colour in the dialog is the magic material's **base colour**: vegetation varies around
-it from object to object, and grass, road, paving and ground across the surface. Pick any
-colour (pink for cherry blossom, say) and the variation is kept. For water it is the colour of
-the water body, and for glass the tint (the sky reflection stays). Until you change it, the
-base colour is the magic material's default.
+A magic material is an effect, not a colour: it varies around the layer's colour, the **base
+colour** in the dialog. Vegetation varies around it from object to object, and grass, road,
+paving and ground across the surface. Pick any colour (pink for cherry blossom, say) and the
+variation is kept. For water it is the colour of the water body, and for glass the tint (the sky
+reflection stays). Until you change it, the base colour is that of the magic material's own
+energy material (below), which keeps the colours magic materials have always had.
 
 | Matches (start of a word) | Look |
 | --- | --- |
@@ -319,9 +322,56 @@ viewer gives hard surfaces display priority: water, road and paving show in fron
 and grass in front of ground/terrain. This follows each layer's magic material, even with
 Magic off.
 
+**Energy materials** say what a layer's surfaces are made of, for how they reflect sunlight and
+take up and give off heat: the [radiant temperature](#thermal-comfort) uses them for the surfaces
+the person sees, and for the sun through glass and tree canopies (Sun exposure does not yet).
+Each layer has one, set in the same dialog (double-click the layer's row, in any view):
+
+- **Auto** (the default): the layer's magic material's own energy material (below), whether or
+  not magic materials are shown; with no magic material, or one without its own, **Concrete,
+  unfinished**. The dialog says which, and why.
+- Or any of the library's 40 materials, in seven groups: ground and paving, vegetation and
+  water, masonry and concrete, render and stone, metal and glass, roofing, timber.
+
+The dialog shows the material's share of sunlight reflected (and let through, for glass and tree
+canopies), its emissivity and density; the object inspector shows each object's. An object takes
+the energy material of the layer its material comes from ("By layer", or "By parent" inside a
+block), or, when it has a material of its own, that of its own layer. A choice is remembered with
+the model's other changes, can be undone, and is written into a downloaded copy of the .3dm as
+the layer's `EnergyMaterial` user text, which Auto then follows when the copy is reopened.
+
+An energy material also has a look: a colour, gloss and opacity (only glass is see-through).
+Choosing one gives the layer that look in Rendered view, so a layer of buff brick looks buff.
+
+| Magic material | Energy material |
+| --- | --- |
+| Water | Water |
+| Glass | Glass, clear |
+| Vegetation | Tree canopy, deciduous |
+| Grass | Grass |
+| Road | Asphalt, aged |
+| Paving | Concrete paving |
+| Ground | Soil, dry |
+| Whitewashed concrete | Render, white |
+| Concrete | Concrete, unfinished |
+| Red masonry | Brick, red |
+
+Each material has a conductivity, density and specific heat (how it conducts and stores heat), a
+typical thickness, its solar reflectance (albedo), solar transmittance and thermal emissivity, its
+evaporative share (how much of the sunlight it takes up goes into evaporating water: about 0.6 for
+grass and trees, 0.5 for water, 0.4 for sedum, 0.3 for moist soil, from typical daytime Bowen
+ratios; 0 for dry surfaces), and a kind: vegetation, water (stirred, so all its depth stores heat),
+glazing (lets sunlight through, not long-wave) or solid. The values are typical ones from published ranges, not those of a product: conductivity,
+density and specific heat from ISO 10456 and CIBSE Guide A; solar reflectance and emissivity from
+Oke's *Boundary Layer Climates* and the Lawrence Berkeley National Laboratory Heat Island Group's
+pavement and roof measurements; metal emissivity from Akbari and Konopacki; tree canopy
+transmittance from measurements of urban trees in summer; Bowen ratios from Grimmond and Oke's
+and others' measurements. `src/energymaterials.js` lists them, with
+each material's sources.
+
 The keyword lists are at the top of `src/materials.js`; edit them to match your own layer
-conventions and rebuild. Independently of the rules, Rendered mode is matte (Rhino gloss
-settings are ignored), uses filmic tone mapping, varies the shade of each building slightly,
+conventions and rebuild. Independently of the rules, Rendered mode ignores Rhino's gloss
+settings (gloss comes from energy materials, such as metal and glass), uses filmic tone mapping, varies the shade of each building slightly,
 and fades distant geometry into a light haze. Water ripples animate while you interact and
 pause after 15 seconds idle.
 
@@ -331,13 +381,28 @@ uses: in Shaded (and Clay) view, the layer's **display colour**; in Rendered vie
 **Edit material**, to change that one:
 
 - In Shaded view: the display colour.
-- In Rendered view: the magic material (see above), colour, gloss and transparency.
+- In Rendered view: the magic material and energy material (see above), and the colour.
+
+The colour shows where it comes from. In Rendered view that is the first of:
+
+1. **Set by user**: a colour you picked.
+2. **From energy material**: the energy material chosen for the layer.
+3. **From magic material**: with Auto, the magic material's own energy material (Magic on only).
+4. **From the file**: the layer's Rhino render material (its colour, or PBR base colour).
+5. **Default**: no material in the file, the plain off-white model colour. Its energy material is
+   still Concrete, unfinished.
+
+In Shaded view it is the layer's display colour, from the file or set in the viewer. Click the
+colour to pick another; **↺** beside it, shown once you have picked one, puts back the colour
+the layer would otherwise have. A colour you picked stays when you choose another magic or
+energy material. Transparency comes from a chosen energy material (glass), else the
+magic material (opaque, as its effect draws glass and water), else the Rhino material.
 
 As in Rhino, a layer setting changes only objects whose colour or material source is
 "By layer" (or "By parent" on a block whose instance takes it from the layer). When objects on
 the layer have their own colour or material, the dialog says how many and offers to select
 them, so you can switch them to "By layer" in the object panel. Edited squares get a blue ring;
-*Reset to file* removes the setting (the magic material goes back to Auto).
+*Reset to file* removes the layer's settings (the magic and energy materials go back to Auto).
 
 **Object colours and materials.** The object panel shows a **Colour** source in Shaded view
 (By layer, By object, By parent, By material) or a **Material** source in Rendered view (By
@@ -823,29 +888,55 @@ here even though you can walk through them; glass counts as opaque. It reads:
   two more parts, from the view round the camera that [Sky view](#sky-view) draws: each surface
   seen is tested for sun with a depth map from the sun (as Sun exposure does), and its facing is
   taken from its neighbours in the view. Each counts by its share of the sphere of directions round
-  the person:
-  - **reflected light**: a quarter (reflectance 0.25, as ladybug-comfort uses outdoors) of the
-    direct sun on it (by how square it faces the sun, where it is in sun) and of the skylight on it
-    (by how much sky it faces);
-  - **sun-warmed surfaces**: a surface in sun is taken to be warmer than the air by the sun it
-    absorbs over 24 W/m²K, which puts sunlit paving 20-30 °C above the air in summer, as measured;
-    one in shade is taken to be at the air temperature.
+  the person (so a shaded patch close by counts for more than a sunlit one far away), and by what it
+  is made of: its layer's [energy material](#energy-materials), listed under **Surfaces seen** in
+  the details.
+  - **reflected light**: the material's solar reflectance (0.25 for typical paving, as
+    ladybug-comfort uses outdoors; 0.75 for white render; 0.06 for water) of the direct sun on it
+    (by how square it faces the sun, where it is in sun) and of the skylight on it (by how much sky
+    it faces);
+  - **sun-warmed surfaces**: a surface is taken to be warmer than the air by the sun and skylight
+    it absorbs, less the long-wave it loses to a sky colder than the air, over a heat transfer
+    coefficient of about 14 W/m²K (convection and radiation) plus a stand-in for its thermal mass:
+    the conductance of the material heated once a day (its effusivity × √ω for a deep material,
+    ρ·c·thickness × ω for a thin sheet, ω = 2π / 24 h). Aged asphalt comes out at 24 W/m²K in all,
+    which puts sunlit paving 20-30 °C above the air in summer, as measured; under 600 W/m² of
+    direct sun, unfinished concrete is about 13 °C above the air, thin dark metal about 37 °C,
+    grass about 7 °C and water about 1 °C. Plants, wet ground and water spend part of the sunlight
+    evaporating water (the material's evaporative share, from typical Bowen ratios), and leaves lose
+    heat from both sides. A surface counts by its emissivity; bare metal, which gives off little,
+    mirrors the cold sky instead (counted with the cold sky). At night surfaces are taken to be at
+    the air temperature: how they cool needs the hours before, which is not counted yet.
 
-  Below the horizon, where nothing is drawn, open ground in the sun is assumed; with no model, open
-  ground all round. That case reflects what SolarCal's own formula gives in the open and adds
-  direct normal × sin(altitude) / 64, about 9 °C for 600 W/m² of direct sun on the ground. The
-  details show the share of the surfaces seen that are in sun.
+  Below the horizon, where nothing is drawn, open ground in the sun is assumed, of the material
+  straight below the person; with no model, open ground of unfinished concrete all round. Open
+  ground of plain material (reflectance 0.25, 24 W/m²K) reflects what SolarCal's own formula gives in
+  the open and adds (direct normal × sin(altitude) + diffuse) / 64: about 9 °C for 600 W/m² of
+  direct sun on the ground. The details show the share of the surfaces seen that are in sun.
 
   Sun and shade typically come out 15-30 °C apart in radiant temperature, in line with field
   measurements of 18-30 °C, which typically adds 4-7 °C to the UTCI. The cold sky takes some
   off, day and night: half the sky's temperature less the air's (ladybug-comfort's
   `longwave_mrt_delta_from_horiz_ir`), with the sky temperature from the weather file's horizontal
-  infrared radiation, and ground and walls taken to be at the air temperature.
+  infrared radiation.
 
   The skylight and the cold sky count only the sky the person sees: the share of the sky seen from
   the camera, worked out as in [Sky view](#sky-view) (shown as **Sky seen** in the details; all of
-  it with no model). Not counted yet: surfaces heating up and cooling down over the day (each is as
-  warm as the sun on it now), their materials, and light reflected more than once.
+  it with no model). The skylight weights each part of the sky by how bright it is in Perez's
+  all-weather sky (as Sun exposure's Perez sky, brightest round the sun and, when clear, towards the
+  horizon), so in shade, with the sky round the sun hidden, the person gets less of the skylight
+  than their share of the sky; the details show both when they differ.
+
+  **Glass and tree canopies** let some sun through, by their energy material's solar
+  transmittance: the sun on the person is cut to that share (the details say what it comes
+  through), as is the sun on the surfaces they shade, and the sky beyond them counts by that share
+  too, for the cold sky only through canopies (glass does not pass long-wave radiation). On the way
+  to the sun each object counts once, however many of its faces the ray crosses; for the surfaces
+  seen, only the nearest such surface between them and the sun counts. The Sky view widget's own
+  figures, and Sun exposure, still treat them as solid.
+
+  Not counted yet: how surfaces heat up and cool down over the hours before, mirror-like
+  reflections from glass, and light reflected more than once.
 - **Clouds** are counted in one of two ways:
   - By default, the direct sun is the weather file's hourly direct normal radiation: an
     average that already allows for that hour's cloud by dimming the sun evenly. This is how
@@ -864,8 +955,8 @@ here even though you can walk through them; glass counts as opaque. It reads:
     gives the same values on both) so the panel and the picture agree.
 
 The value and its category show first; **Details** opens to show the simulated clouds option, and
-the air temperature, humidity, wind, sun, sky seen, surfaces in sun and radiant temperature that
-went into it.
+the air temperature, humidity, wind, sun, sky seen, surfaces seen, surfaces in sun and radiant
+temperature that went into it.
 
 This is an estimate for comparing places and times, not a substitute for a full outdoor
 comfort study.
@@ -908,7 +999,9 @@ open sky, half a sky, and walls of known height.
 
 Click **Tools → Measure** for the distance between two points on the model. Press **Measure**, then
 click two points: each snaps to the surface under the cursor, as when placing a person, and a line
-follows the cursor from the first. The straight-line distance shows in the widget, with its
+follows the cursor from the first, with its length just above the cursor. Hold `Shift` for the
+second point to keep it straight along x, y or z from the first: whichever line passes nearest the
+cursor, at the point on it nearest the cursor, on a surface or not. The straight-line distance shows in the widget, with its
 horizontal and vertical parts, and on the model beside the line. Lengths are in the model's units
 (12,346 mm, 21.710 m, 71.230 ft). While picking, the button reads **Cancel** (as does
 `Esc`); with a measurement it reads **Clear**, which clears it and goes back to **Measure**. The measurement goes when the widget or the model is closed.
@@ -1077,6 +1170,8 @@ of your own, and the last three also need `vendor/`. Behaviour in the browser is
 | `node tools/make-tree-test.js` | Writes `samples/tree-test.3dm`: floating canopies on sloping ground (one at an overhang) and flat tree symbols, for checking magic trees |
 | `node tools/test-wind.js` | Checks the wind grid round a model, the inlet profile, the solid cells and the results map |
 | `node tools/test-skyview.js` | Checks the sky view factors against skies with known answers, the surroundings on level ground, and the fisheye layout |
+| `node tools/test-energy-materials.js` | Checks the energy materials library: values in range, groups, an energy material for every magic material, each material's look, and that magic materials keep their colours |
+| `node tools/test-hover.js` | Checks the card of readouts under the cursor |
 | `node tools/make-magic-block.js tree`, or `from <file.3dm> <block> <id> <name>` | Prints an entry for the magic block library in `src/magicblocks.js` |
 | `node tools/test-extract.js <file.3dm>` | Runs the model extraction under Node and prints a summary |
 | `node tools/probe.js <file.3dm>` | Summarises a file's contents and whether Breps have render meshes |
@@ -1099,7 +1194,7 @@ src/wind.js              Wind (CFD-lite): the grid round the model, the model in
 src/lbm.js               the lattice Boltzmann wind solver (WebGPU compute)
 src/person.js            the person drawn in the model, standing or sitting on a stool; the walking figure's poses
 src/measure.js           Measure: the distance between two points picked on the model, and its widget
-src/skyview.js           sky view: the hemicube layout, sky view factors, and the fisheye picture
+src/skyview.js           sky view: the hemicube layout, sky view factors, the surfaces and sky seen by material, and the fisheye picture
 src/epw.js               EnergyPlus weather files: location and hourly weather by date and time
 src/clouds.js            cloud cover, sun and sky strength from the weather file; clear-sky models
 src/utci.js              UTCI (Universal Thermal Climate Index), its stress categories, SolarCal sun on a person
@@ -1124,8 +1219,12 @@ ladybug-comfort does) and relative humidity in %. `utciMany` runs it over arrays
 temperature from sun and sky (SolarCal, ASHRAE 55's formulas and projection factor tables, as in
 jsthermalcomfort's `solar_gain`, but with the weather file's measured diffuse radiation),
 `skyLongwaveMrtDelta` the long-wave loss to the sky, and `surroundingsGains` the light reflected
-and the warmth given off by the surfaces seen, from `skyview.js`'s `surroundingsView`. `node tools/test-utci.js` checks the UTCI against values from
-ladybug-comfort, the sky loss against its formula, and `solarCal` against jsthermalcomfort,
+and the warmth given off by the surfaces seen, from `skyview.js`'s `surroundingsView`, with
+`surfaceResponse` giving how each energy material reflects, warms and emits (`skyview.js`'s
+`skySeen` and `skyLightSeen` give the sky seen through glass and canopies, and its Perez-weighted
+share). `node tools/test-utci.js` checks the UTCI against values from
+ladybug-comfort, the sky loss against its formula, `solarCal` against jsthermalcomfort, and the
+materials' warming against the plain 24 W/m²K,
 which is a development dependency for that test only and is not bundled into the page.
 
 ## Future work
