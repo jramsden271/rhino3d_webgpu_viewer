@@ -28,6 +28,7 @@ import { Widgets } from './widgets.js';
 import { PERSON_COLOUR, PERSON_HEIGHT, personGeometry } from './person.js';
 import { createWindTool } from './wind.js';
 import { createMeasureTool } from './measure.js';
+import { createSelectionTool } from './selection.js';
 import { createHover } from './hover.js';
 import { drawSkyView, skyBlocks, skyFaces, skyLightSeen, skySeen, skyViewFactors, skyViewPoint, surroundingPoints, surroundingsView } from './skyview.js';
 
@@ -2385,6 +2386,7 @@ function resetObjectState() {
   resetExposure();
   windTool?.reset();
   measureTool?.reset();
+  selectionTool?.reset();
 }
 
 let flagsHidden = '';
@@ -2397,6 +2399,7 @@ function pushObjectFlags() {
   for (const id of state.sel.ids) objFlags[id] |= 2;
   renderer.setObjectFlags(objFlags);
   if (expo.panel) syncExposureChoice(); // Add the selection follows the selection
+  selectionTool?.sync();
   schedulePeopleColours();
   redraw();
 }
@@ -4384,6 +4387,19 @@ var measureTool = createMeasureTool({ // var: as windTool
   setToolOpen: (open) => toolsList?.setOpen('measure', open),
 });
 
+// The Selection widget (selection.js): a left drag draws a shape, and what is inside it is selected.
+var selectionTool = createSelectionTool({ // var: as windTool
+  $, get model() { return model; }, Dialog,
+  viewProj: () => camera.viewProj(),
+  viewRect: () => canvas.getBoundingClientRect(),
+  shownIds: () => model.objects.flatMap((o, id) => (!objectOff(id) && layerEffective(o.layer) ? [id] : [])),
+  selectedIds: () => state.sel.ids,
+  setSelection: (ids) => { if (ids.length) selectObjects(ids); else selectObject(null, null); },
+  canDraw: () => !moving() && !pickingSpot() && !expo.picking,
+  onMode: (on) => canvas.classList.toggle('selecting', on),
+  setToolOpen: (open) => toolsList?.setOpen('select', open),
+});
+
 
 function showExposureHelp() {
   Dialog.open({ title: 'Sun exposure', html: true, width: 440, body: `<p>How often each part of some surfaces can see the sun over a period, ignoring cloud: the share of the times tested, while the sun is up, that the sun reaches it.</p>
@@ -4400,13 +4416,14 @@ function showExposureHelp() {
 }
 
 function bindExposurePanel() {
-  toolsList = new ChoiceList({ label: 'Tools', onPick: (id) => { if (id === 'exposure') toggleExposurePanel(); else if (id === 'skyView') toggleSkyViewPanel(); else if (id === 'mrt') toggleMrtPanel(); else if (id === 'person') togglePersonPanel(); else if (id === 'wind') windTool.toggle(); else if (id === 'measure') measureTool.toggle(); } });
+  toolsList = new ChoiceList({ label: 'Tools', onPick: (id) => { if (id === 'exposure') toggleExposurePanel(); else if (id === 'skyView') toggleSkyViewPanel(); else if (id === 'mrt') toggleMrtPanel(); else if (id === 'person') togglePersonPanel(); else if (id === 'wind') windTool.toggle(); else if (id === 'measure') measureTool.toggle(); else if (id === 'select') selectionTool.toggle(); } });
   toolsList.setGroups([{ items: [{ id: 'person', label: 'People', title: 'Place people in the model: click one to see thermal comfort, the radiant temperature and sky view where they stand' },
     { id: 'exposure', label: 'Sun exposure', title: 'How often surfaces see the sun over a period' },
     { id: 'wind', label: 'Wind (CFD-lite)', title: 'Where the wind is sheltered and exposed round the model, from a quick wind simulation' },
     { id: 'skyView', label: 'Sky view', title: 'How much of the sky the person can see, as a number and a fisheye picture' },
     { id: 'mrt', label: 'Radiant temperature', title: 'The mean radiant temperature where the person stands, and how sun, sky and ground make it up' },
-    { id: 'measure', label: 'Measure', title: 'The distance between two points on the model' }] }]);
+    { id: 'measure', label: 'Measure', title: 'The distance between two points on the model' },
+    { id: 'select', label: 'Selection', title: 'Select by drawing a shape or a rectangle round objects, and invert the selection' }] }]);
   toolsMenu = new ToolbarMenu($('btnTools'), { label: 'Tools' });
   // Weather, thermal comfort and lights: the toolbar's controls for them, their on/off icons
   // included, live in this menu, above the analysis tools.
@@ -4511,6 +4528,10 @@ function bindPointer() {
       canvas.classList.add('dragging');
     } else if (pointers.size === 1 && e.button === 0 && !e.altKey && !pickingSpot() && personAt(e) != null) {
       startPersonDrag(e, personAt(e));
+    } else if (pointers.size === 1 && selectionTool.wants(e)) {
+      // The Selection widget's Free draw and Rectangle modes: a left drag draws a shape.
+      drag = { mode: 'select', x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, moved: false, button: e.button };
+      selectionTool.begin(e);
     } else if (pointers.size === 1) {
       // Rhino-style mouse: right-drag orbits (Shift + right pans), left/middle-drag pans.
       // Alt + left orbits for trackpads; on touch screens one finger orbits. Top-down and level
@@ -4527,6 +4548,7 @@ function bindPointer() {
       else if (mode === 'pan') pickDepth(e, drag);
       canvas.classList.add('dragging');
     } else if (pointers.size === 2 && !moving()) {
+      selectionTool.cancel();
       drag = { mode: 'pinch', ...pinchInfo() };
       pickDepth({ clientX: drag.cx, clientY: drag.cy }, drag);
     }
@@ -4546,6 +4568,11 @@ function bindPointer() {
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
     if (!drag) return;
     if (drag.mode === 'person') { dragPerson(e); return; }
+    if (drag.mode === 'select') {
+      if (Math.hypot(e.clientX - drag.sx, e.clientY - drag.sy) > 4) drag.moved = true;
+      selectionTool.move(e);
+      return;
+    }
     if (drag.mode === 'pinch' && pointers.size === 2) {
       const p = pinchInfo(), r = canvas.getBoundingClientRect();
       camera.pan(p.cx - drag.cx, p.cy - drag.cy, r.height, drag.depth);
@@ -4578,6 +4605,11 @@ function bindPointer() {
     pointers.delete(e.pointerId);
     // A left click or tap without dragging selects the object under the pointer.
     // While choosing where to start walking, it starts there instead.
+    // A shape drawn for the Selection widget selects what is inside it; a click selects as usual.
+    if (pointers.size === 0 && drag?.mode === 'select') {
+      if (drag.moved && e.type === 'pointerup') selectionTool.finish(e);
+      else selectionTool.cancel();
+    }
     if (pointers.size === 0 && drag?.mode === 'person') endPersonDrag(drag);
     else if (pointers.size === 0 && drag && !drag.moved && drag.mode !== 'pinch' && (drag.button === 0 || e.pointerType === 'touch') && e.type === 'pointerup') {
       if (choosingStart()) startWalkAt(e);
@@ -5024,6 +5056,7 @@ function onKey(e) {
   if (walker.placing && k === 'escape') { e.preventDefault(); walker.exit(); return; }
   if (state.person.placing && k === 'escape') { e.preventDefault(); setPersonPlacing(false); return; }
   if (measureTool.state.picking && k === 'escape') { e.preventDefault(); measureTool.cancel(); return; }
+  if (selectionTool.state.shape && k === 'escape') { e.preventDefault(); selectionTool.cancel(); return; }
   if (driver.placing && k === 'escape') { e.preventDefault(); driver.exit(); return; }
   const actions = {
     f: zoomExtents,
@@ -7439,6 +7472,7 @@ function bindUi() {
   bindComfortPanel();
   bindExposurePanel();
   measureTool.bind();
+  selectionTool.bind();
   windTool.bind();
   bindSkyViewPanel();
   bindMrtPanel();
