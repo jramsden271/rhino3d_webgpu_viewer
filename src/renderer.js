@@ -1451,8 +1451,43 @@ export class Renderer {
       this.makeFrameBindGroups();
     }
     if (flags.byteLength) this.device.queue.writeBuffer(this.objFlagsBuf, 0, flags);
+    this.objectFlags = flags;
+    this.shownRanges();
     this.geomVersion++;   // hidden objects stop casting lamp shadows
     this.dirty = true;
+  }
+
+  // What each batch draws: its ranges (b.ranges), less the runs of hidden objects (b.spans), as
+  // b.drawRanges in the same form. Worked out again when objects are hidden or shown, not each
+  // frame, so hidden geometry costs the GPU nothing in any pass, as with a layer that is off.
+  // A cell where hidden and shown objects alternate so finely that it would take more than
+  // MAX_RUNS draws is drawn whole, as before: the vertex shader still leaves hidden objects out.
+  shownRanges() {
+    const f = this.objectFlags, MAX_RUNS = 8;
+    let any = false;
+    if (f) for (let i = 0; i < f.length; i++) if (f[i] & 1) { any = true; break; }
+    for (const b of this.batches) {
+      b.drawRanges = b.ranges;
+      if (!any || !b.spans) continue;
+      const r = b.ranges, s = b.spans, rs = b.rangeSpans, out = [], runs = [];
+      let changed = false;
+      for (let k = 0; k * 3 < r.length; k++) {
+        runs.length = 0;
+        let hidden = false;
+        for (let j = rs[k]; j < rs[k + 1]; j++) {
+          const first = s[j * 3], n = s[j * 3 + 1], oid = s[j * 3 + 2];
+          if (oid < f.length && f[oid] & 1) { hidden = true; continue; }
+          const m = runs.length;
+          if (m && runs[m - 2] + runs[m - 1] === first) runs[m - 1] += n;
+          else runs.push(first, n);
+        }
+        const cell = r[k * 3 + 2];
+        if (!hidden || runs.length > MAX_RUNS * 2) { out.push(r[k * 3], r[k * 3 + 1], cell); continue; }
+        changed = true;
+        for (let m = 0; m < runs.length; m += 2) out.push(runs[m], runs[m + 1], cell);
+      }
+      if (changed) b.drawRanges = Uint32Array.from(out);
+    }
   }
 
   // Normal/depth prepass, SSAO, then blur into aoTex (read by the main pass). Like the sun's
@@ -1521,14 +1556,14 @@ export class Renderer {
 
   // Does the last cull() leave anything of this batch to draw?
   seen(b) {
-    const r = b.ranges, vis = this.cellVis;
+    const r = b.drawRanges, vis = this.cellVis;
     for (let i = 2; i < r.length; i += 3) if (vis[r[i]]) return true;
     return false;
   }
 
   // Draws what the last cull() left of a batch, as few draws as neighbouring cells allow.
   drawCells(pass, b) {
-    const r = b.ranges, vis = this.cellVis, indexed = b.kind === 'mesh';
+    const r = b.drawRanges, vis = this.cellVis, indexed = b.kind === 'mesh';
     let first = 0, n = 0;
     for (let i = 0; i < r.length; i += 3) {
       if (!vis[r[i + 2]]) continue;
@@ -1632,6 +1667,7 @@ export class Renderer {
   setModel(batches) {
     this.clearModel();
     this.geomVersion++;
+    this.objectFlags = null; // until the viewer sends the new model's (see setObjectFlags)
     this.cells = batches.cells;
     this.cellVis = new Uint8Array(batches.cells.length / 6);
     const dev = this.device, U = GPUBufferUsage;
@@ -1661,7 +1697,7 @@ export class Renderer {
       }
       // Keep only metadata on the CPU side; the vertex data now lives on the GPU.
       const { position, normal, index, vcolor, objectId, ...meta } = b;
-      this.batches.push({ ...meta, gpu, offset: i * BATCH_STRIDE, visible: true });
+      this.batches.push({ ...meta, drawRanges: b.ranges, gpu, offset: i * BATCH_STRIDE, visible: true });
     });
     const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
     for (const b of this.batches) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b.min[k]); mx[k] = Math.max(mx[k], b.max[k]); }
