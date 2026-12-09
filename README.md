@@ -53,6 +53,7 @@ The file can be copied anywhere (a project folder, a network drive, an email) an
 | Settings (theme, developer mode, clear saved data) · About and privacy | Projects menu (**3DM Viewer**, top left): gear · ⓘ, at the bottom | |
 | Undo · Redo | Arrows next to the file name | `Ctrl+Z` · `Ctrl+Y` (or `Ctrl+Shift+Z`) |
 | Select all visible objects | | `Ctrl+A` (with Layers or Blocks clicked: all its rows) |
+| Select by drawing a shape or a rectangle round objects · invert the selection | Toolbar: Tools → Selection | `Shift` adds · `Ctrl` takes out · `Esc` drops the shape |
 
 The foot of the projects menu (click **3DM Viewer**, top left) has **Settings** (the gear) and
 **About** (ⓘ): what the viewer is, the libraries and methods it builds on, and what happens to
@@ -426,7 +427,8 @@ panel), material, size, triangle count, Rhino user text and ID (click to copy). 
 adds or removes objects; with several selected the panel summarises types, layers, overall
 extent and triangles. **Hide** (or `H`) removes the selection from view, including its edges,
 curves and shadows; a floating **Unhide all (n)** button brings everything back. `Esc` clears
-the selection. Curves and points are not clickable.
+the selection. Curves and points are not clickable, but a shape drawn with the Selection widget
+(see [Selection](#selection)) selects them.
 
 **File properties.** Click the file name (top left) for the file's statistics (size, units,
 objects, triangles, curves, block instances, layers, location, anything not shown) and the
@@ -1006,6 +1008,34 @@ horizontal and vertical parts, and on the model beside the line. Lengths are in 
 (12,346 mm, 21.710 m, 71.230 ft). While picking, the button reads **Cancel** (as does
 `Esc`); with a measurement it reads **Clear**, which clears it and goes back to **Measure**. The measurement goes when the widget or the model is closed.
 
+## Selection
+
+Click **Tools → Selection** to choose how a left drag on the model selects. **Mouse** is the usual:
+a click selects the object under it (Shift-click adds or removes) and a drag moves the view.
+**Free draw**: drag a shape round objects; on release it closes with a straight line from the end
+back to the start, and every object inside it is selected. **Rectangle**: the same, with the
+rectangle dragged out from corner to corner. Hold `Shift` as you let go to add to the selection,
+or `Ctrl` to take out of it; `Esc` drops a shape part drawn. In both, a click still selects one
+object, and the right and middle buttons still move the view. The widget says how many objects
+are selected.
+
+**Partly inside** sets whether objects only partly inside the shape are selected. **By direction**
+(to start with) follows Rhino: a drag to the right selects only objects wholly inside (a window,
+drawn solid), a drag to the left anything the shape touches (a crossing, drawn dashed). For a
+rectangle it is the side its second corner is on; for a free shape, the way the drag first heads.
+**Leave out** and **Include** fix it either way. Objects behind others are selected as well as
+those in front, as in Rhino.
+
+**Invert selection** selects every object shown that is not selected, and clears the rest.
+
+Only objects shown are selected: not hidden, and on layers that are on. Curves and points are
+selected as well as surfaces. Each object is judged by its outline: its outermost vertices in 26
+directions (the axes and the diagonals of a cube), found when the model's batches are built, as
+the vertex data then leaves for the GPU. A box is judged by its corners exactly; an object is
+inside if all its outline is inside the shape on screen, and touches it if any of its outline is
+inside or the shape meets the outline's convex hull. So a crossing that passes into the hollow of
+an L-shaped object, or the inside of a curve's bend, can catch it.
+
 ## Lights
 
 Point and spot lights light the model in any shading mode; they show best at night. Click
@@ -1185,7 +1215,7 @@ build.js                 bundles src/main.js and its imports with esbuild, and i
 src/index.html, style.css  page and UI
 src/magicblocks.js       magic block library and how an instance is placed
 src/hatch.js             hatches filled: their boundary curves read from the hatch's encoding, triangulated
-src/extract.js           .3dm -> GPU batches (colours, blocks, curves, edges), sorted into grid cells so each view draws only the cells it can see
+src/extract.js           .3dm -> GPU batches (colours, blocks, curves, edges), sorted into grid cells so each view draws only the cells it can see; each object's outline, for selecting by shape
 src/renderer.js          WebGPU renderer (reverse-Z depth, 4x MSAA, GPU picking, cascaded shadows)
 src/sun.js               solar position, sun direction and colour
 src/mesh.js              meshes made for analysis: join, weld, split long edges, normals
@@ -1194,6 +1224,7 @@ src/wind.js              Wind (CFD-lite): the grid round the model, the model in
 src/lbm.js               the lattice Boltzmann wind solver (WebGPU compute)
 src/person.js            the person drawn in the model, standing or sitting on a stool; the walking figure's poses
 src/measure.js           Measure: the distance between two points picked on the model, and its widget
+src/selection.js         Selection: select what is inside a shape or rectangle drawn on screen, and invert the selection; its widget
 src/skyview.js           sky view: the hemicube layout, sky view factors, the surfaces and sky seen by material, and the fisheye picture
 src/epw.js               EnergyPlus weather files: location and hourly weather by date and time
 src/clouds.js            cloud cover, sun and sky strength from the weather file; clear-sky models

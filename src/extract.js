@@ -779,6 +779,45 @@ function extremePoints(p) {
   return [...new Set([...loAt, ...hiAt])].map((i) => [p[i], p[i + 1], p[i + 2]]);
 }
 
+// Directions to find each object's outermost vertices in, both ways along each: the axes, and the
+// diagonals of a cube's faces and corners.
+const OUTLINE_AXES = Float64Array.from([[1, 0, 0], [0, 1, 0], [0, 0, 1], [1, 1, 0], [1, -1, 0], [1, 0, 1], [1, 0, -1], [0, 1, 1], [0, 1, -1],
+  [1, 1, 1], [1, 1, -1], [1, -1, 1], [1, -1, -1]].flat());
+
+// Each object's outline: its outermost vertices in the directions above (a box gives its 8 corners),
+// as a Float32Array of x, y, z in turn, set as item.outline. The vertex data leaves for the GPU, and
+// these remain for the Selection widget, which tests them against a shape drawn on screen.
+function objectOutlines(batches, items) {
+  const n = OUTLINE_AXES.length / 3, a = OUTLINE_AXES, count = items.length;
+  const lo = new Float32Array(count * n).fill(Infinity), hi = new Float32Array(count * n).fill(-Infinity);
+  // Where each extreme is: the batch's number and the vertex in it.
+  const loB = new Uint32Array(count * n), hiB = new Uint32Array(count * n), loV = new Uint32Array(count * n), hiV = new Uint32Array(count * n);
+  batches.forEach((b, bi) => {
+    const p = b.position, oid = b.objectId;
+    for (let v = 0, i = 0; i < p.length; v++, i += 3) {
+      const x = p[i], y = p[i + 1], z = p[i + 2], o = oid[v] * n;
+      for (let k = 0; k < n; k++) {
+        const d = x * a[k * 3] + y * a[k * 3 + 1] + z * a[k * 3 + 2];
+        if (d < lo[o + k]) { lo[o + k] = d; loB[o + k] = bi; loV[o + k] = v; }
+        if (d > hi[o + k]) { hi[o + k] = d; hiB[o + k] = bi; hiV[o + k] = v; }
+      }
+    }
+  });
+  items.forEach((it, id) => {
+    const o = id * n;
+    if (!(lo[o] <= hi[o])) { it.outline = null; return; }
+    const seen = new Set(), pts = [];
+    for (let k = 0; k < 2 * n; k++) {
+      const bi = k < n ? loB[o + k] : hiB[o + k - n], v = k < n ? loV[o + k] : hiV[o + k - n], key = bi * 4294967296 + v;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const p = batches[bi].position;
+      pts.push(p[v * 3], p[v * 3 + 1], p[v * 3 + 2]);
+    }
+    it.outline = Float32Array.from(pts);
+  });
+}
+
 // Turn the scene's items into GPU batches. Also refreshes per-item and per-layer statistics.
 export function buildBatches(scene) {
   const { layers, items, defs } = scene, stats = scene.stats;
@@ -945,6 +984,7 @@ export function buildBatches(scene) {
   rec = null;
 
   const batches = batcher.finish();
+  objectOutlines(batches, items);
   for (const b of batches) {
     const bx = boxOf(b.position);
     b.min = bx.slice(0, 3); b.max = bx.slice(3);
