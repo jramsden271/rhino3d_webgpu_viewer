@@ -2,6 +2,7 @@
 
 import { M4, V3 } from './math.js';
 import { MATERIAL_RULES, MAT_VEGETATION, MAT_WATER, SPECIAL, matchLayer } from './materials.js';
+import { ENERGY_DEFAULT, ENERGY_GROUPS, ENERGY_MATERIALS, ENERGY_USER_TEXT, MAGIC_ENERGY, energyMaterial, isEnergyMaterial } from './energymaterials.js';
 import { MAGIC_BLOCKS, MAGIC_BY_ID, MAGIC_PARENT_LAYER, magicMeshes } from './magicblocks.js';
 import { METRES_PER_UNIT, STRAY_RADIUS_M, SUB_SOURCES, blockTable, buildBatches, enumName, extractModel, extractScene, findStrays, mergeScenes, mulRM, pictureSurfaces } from './extract.js';
 import { Dialog } from './dialog.js';
@@ -11,11 +12,11 @@ import { Zip } from './zip.js';
 import { dateFromDayOfYear, dayOfYear, daysInYear, fmtHour, moonLight, moonPosition, siderealTime, solarPosition, sunLight, sunPathDiagram, sunVector } from './sun.js';
 import { EPW, EPW_YEAR } from './epw.js';
 import { CLOUD_SPEED_MAX, cloudShadeAt, weatherSky } from './clouds.js';
-import { SOLARCAL_POSTURES, UTCI_CATEGORIES, UTCI_WIND_MIN, openGroundView, skyLongwaveMrtDelta, solarCal, surroundingsGains, utci, utciCategory, utciInRange } from './utci.js';
+import { SOLARCAL_POSTURES, UTCI_CATEGORIES, UTCI_WIND_MIN, openGroundView, skyLongwaveMrtDelta, skyTemperature, solarCal, surfaceResponse, surroundingsGains, utci, utciCategory, utciInRange } from './utci.js';
 import { ColourScales } from './colourscales.js';
 import { RESULT_PARSERS, cfdMapFind, cfdMapValueAt, cfdMapValues, cfdMapVertices, parseResultsFile, resultParsersFor, streamlineVertices } from './results.js';
 import { Meshes } from './mesh.js';
-import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureMeshes, exposurePointEstimate, exposurePointIndex, exposureAreaStats, exposureSkyMatrix, skyPatches, EXPOSURE_DOMES, EXPOSURE_SKIES, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
+import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureMeshes, exposurePointEstimate, exposurePointIndex, exposureAreaStats, exposureSkyMatrix, perezSky, skyPatches, EXPOSURE_DOMES, EXPOSURE_SKIES, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
 import { Camera, movementRules } from './camera.js';
 import { ChoiceList, ToolbarMenu } from './toolmenu.js';
 import { RowSelection } from './listselect.js';
@@ -28,7 +29,7 @@ import { PERSON_COLOUR, PERSON_HEIGHT, personGeometry } from './person.js';
 import { createWindTool } from './wind.js';
 import { createMeasureTool } from './measure.js';
 import { createHover } from './hover.js';
-import { drawSkyView, skyFaces, skyViewFactors, skyViewPoint, surroundingPoints, surroundingsView } from './skyview.js';
+import { drawSkyView, skyBlocks, skyFaces, skyLightSeen, skySeen, skyViewFactors, skyViewPoint, surroundingPoints, surroundingsView } from './skyview.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('gfx');
@@ -887,7 +888,7 @@ function buildLayerTree() {
       const sw = row.querySelector('.swatch'), isMat = showsMaterial(), id = model.layers[i].id;
       sw.style.background = isMat ? lookBackground(layerLook(i)) : rgbHex(layerDisplayRgb(i));
       // Ring: set in the viewer ("Always off" alone does not count).
-      sw.classList.toggle('edited', isMat ? !!state.layerMat[id] || !!state.layerSpecial[id] : !!state.layerColor[id]);
+      sw.classList.toggle('edited', isMat ? !!state.layerMat[id] || !!state.layerSpecial[id] || !!state.layerEnergy[id] : !!state.layerColor[id]);
       sw.title = isMat ? 'Material for this layer (Rendered view): double-click or right-click the row to edit' : 'Display colour for this layer (Shaded view): double-click or right-click the row to edit';
       // Magic material hint, in Rendered view.
       const tag = row.querySelector('.layer-special'), info = isMat && state.specials ? layerSpecialInfo(i) : { id: 0 };
@@ -1251,10 +1252,13 @@ function bindLayerMenu() {
 // Changes made in the viewer
 //
 // state.layerColor: layer id -> display colour (sRGB 0..1), used in Shaded view.
-// state.layerMat: layer id -> { rgb, alpha, gloss }, the layer's material properties as set in
-//   the viewer, used in Rendered view.
+// state.layerMat: layer id -> { rgb }, the layer's colour as set in the viewer, used in Rendered
+//   view; it comes before the colour of its energy, magic or file material (see layerLook).
 // state.layerSpecial: layer id -> magic material (materials.js id, 0 = always off), as chosen
 //   in the viewer; layers not listed are Auto (matched by name).
+// state.layerEnergy: layer id -> energy material (energymaterials.js id), as chosen in the viewer;
+//   layers not listed are Auto (from the file's layer user text, else their magic material, else
+//   the default).
 // They follow Rhino's rules: they change only objects whose colour or material comes from that
 // layer. state.objEdits: object key -> changed attributes ({ cs, oc, ms, mi, layer }, see resolveLook
 // in extract.js). state.blockSub: block definition id -> its sub-element setting (see Blocks).
@@ -1264,7 +1268,7 @@ function bindLayerMenu() {
 
 const rgbHex = (rgb) => '#' + rgb.map((v) => Math.round(Math.min(1, Math.max(0, v)) * 255).toString(16).padStart(2, '0')).join('');
 const hexRgb = (h) => [1, 3, 5].map((i) => parseInt(h.slice(i, i + 2), 16) / 255);
-const NO_EDITS = () => ({ layerMat: {}, layerColor: {}, layerSpecial: {}, objEdits: {}, blockSub: {}, blockMagic: {} });
+const NO_EDITS = () => ({ layerMat: {}, layerColor: {}, layerSpecial: {}, layerEnergy: {}, objEdits: {}, blockSub: {}, blockMagic: {} });
 Object.assign(state, NO_EDITS());
 
 // Swatches and dialogs show materials in Rendered view and display colours otherwise.
@@ -1291,16 +1295,61 @@ function layerSpecialInfo(i) {
 }
 const layerSpecialId = (i) => layerSpecialInfo(i).id;
 
-// What a layer's material looks like in Rendered mode, for its swatch and as the dialog's
-// starting point. special: the magic material shown (0 when the Magic button is off).
-function layerLook(i) {
-  const l = model.layers[i], set = layerMaterialFor(i), special = state.specials ? layerSpecialId(i) : 0;
+// A layer's energy material (what its surfaces are made of, for heat and light: energymaterials.js):
+// { id, auto (not chosen in the viewer), from: 'set', 'file' (the layer's EnergyMaterial user text,
+// as this viewer's .3dm copies write it), 'magic' (its magic material's own, whether or not magic
+// materials are shown) or 'default', magic (the magic material id) }. layerEnergy gives the material
+// itself, for the calculations; objectEnergy an object's (see there).
+function layerEnergyInfo(i) {
+  const l = model.layers[i], set = l ? state.layerEnergy[l.id] : undefined, magic = l ? layerSpecialId(i) : 0;
+  if (set !== undefined) return { id: set, auto: false, from: 'set', magic };
+  if (l && isEnergyMaterial(l.energyMaterial)) return { id: l.energyMaterial, auto: true, from: 'file', magic };
+  return MAGIC_ENERGY[magic] ? { id: MAGIC_ENERGY[magic], auto: true, from: 'magic', magic } : { id: ENERGY_DEFAULT, auto: true, from: 'default', magic };
+}
+const layerEnergy = (i) => energyMaterial(layerEnergyInfo(i).id);
+// An object's energy material: that of the layer its material comes from (its own layer's, or the
+// enclosing block instance's for "by parent"), else, when it has a material of its own, its own layer's.
+function objectEnergy(o) {
+  const L = o.look && o.look.mLayer >= 0 ? o.look.mLayer : o.layer;
+  return model.layers[L] ? layerEnergy(L) : null;
+}
+
+// A layer's look in Rendered view, for the renderer, its swatch and the layer window. The colour is
+// the first of: the colour set in the viewer; the energy material's, when one is chosen (in the
+// viewer, or in the file's user text); the magic material's own energy material's (when magic
+// materials are shown); the file's render material's; the plain model off-white (Rhino's default
+// material). A magic material's effect varies around it. Opacity: a chosen energy material's, else
+// opaque under a magic material (its effect draws glass and water), else the file material's.
+// Gloss: that of the energy material whose colour is used, else matte.
+// special: the magic material shown (0 when the Magic button is off). override: the colour set in
+// the viewer, or null. from: where the colour comes from (see lookSource).
+function layerLook(i, specials = state.specials) {
+  const l = model.layers[i], override = layerMaterialFor(i)?.rgb || null, special = specials ? layerSpecialId(i) : 0;
+  const info = layerEnergyInfo(i), chosen = info.from === 'set' || info.from === 'file' ? energyMaterial(info.id) : null;
+  const magic = !chosen && special && MAGIC_ENERGY[special] ? energyMaterial(MAGIC_ENERGY[special]) : null;
+  const shown = chosen || magic, fileMat = l.material >= 0 && model.materials[l.material];
   return {
-    rgb: set?.rgb || (special ? SPECIAL[special].rgb : l.materialRgb),
-    alpha: set ? set.alpha : special ? 1 : l.materialAlpha,
-    gloss: set ? set.gloss : 0,
+    rgb: override || shown?.render.rgb || l.materialRgb,
+    alpha: chosen ? chosen.render.opacity : special ? 1 : l.materialAlpha,
+    gloss: shown ? shown.render.gloss : 0,
     special,
+    override,
+    from: override ? { kind: 'set' } : chosen ? { kind: 'energy', energy: chosen, file: info.from === 'file' }
+      : magic ? { kind: 'magic', energy: magic, special } : fileMat ? { kind: 'file', name: l.materialName } : { kind: 'default' },
   };
+}
+
+// Where a layer's colour comes from, in words: short for the colour button, long for its tooltip
+// and the inspector. look: from layerLook, or null for the display colour (Shaded view) of layer i.
+function lookSource(look, i) {
+  if (!look) return state.layerColor[model.layers[i].id] ? { short: 'Set by user', long: 'Display colour set by the user' }
+    : { short: 'From the file', long: 'The layer’s display colour in the file' };
+  const f = look.from;
+  if (f.kind === 'set') return { short: 'Set by user', long: 'Colour set by the user' };
+  if (f.kind === 'energy') return { short: 'From energy material', long: `From the energy material, ${f.energy.name}${f.file ? ', set in the file' : ''}` };
+  if (f.kind === 'magic') return { short: 'From magic material', long: `From the ${SPECIAL[f.special].name} magic material’s energy material, ${f.energy.name}` };
+  if (f.kind === 'file') return { short: 'From the file', long: f.name ? `From the file’s material “${f.name}”` : 'From the file’s material' };
+  return { short: 'Default', long: 'No material in the file: the plain model colour' };
 }
 
 // Swatch background for a layer's material: two tones when the magic material varies.
@@ -1333,7 +1382,7 @@ const editsKey = () => model && `3dm-viewer:edits:${model.name}:${model.size}`;
 const oldMaterialsKey = () => model && `3dm-viewer:materials:${model.name}:${model.size}`;
 // Layers whose material or magic material was set in the viewer.
 const editedMaterialLayers = () => new Set([...Object.keys(state.layerMat), ...Object.keys(state.layerSpecial)]);
-const editCount = () => ({ mat: editedMaterialLayers().size, col: Object.keys(state.layerColor).length,
+const editCount = () => ({ mat: editedMaterialLayers().size, col: Object.keys(state.layerColor).length, energy: Object.keys(state.layerEnergy).length,
   obj: Object.keys(state.objEdits).length, blocks: Object.keys(state.blockSub).length, magic: Object.keys(state.blockMagic).length });
 
 // Where a model's changes and view are kept: in its project when it has one (so they go with the project into a
@@ -1372,9 +1421,9 @@ function saveEdits() {
   const n = editCount(), north = state.sun.north;
   try {
     if (!model.projectId) localStorage.removeItem(oldMaterialsKey());
-    if (n.mat + n.col + n.obj + n.blocks + n.magic || north !== fileNorth()) {
-      const { layerMat, layerColor, layerSpecial, objEdits, blockSub, blockMagic } = state;
-      writeStored('edits', { layerMat, layerColor, layerSpecial, objEdits, blockSub, blockMagic, north });
+    if (n.mat + n.col + n.energy + n.obj + n.blocks + n.magic || north !== fileNorth()) {
+      const { layerMat, layerColor, layerSpecial, layerEnergy, objEdits, blockSub, blockMagic } = state;
+      writeStored('edits', { layerMat, layerColor, layerSpecial, layerEnergy, objEdits, blockSub, blockMagic, north });
     } else writeStored('edits', null);
   } catch (e) { /* storage unavailable: changes last for this session only */ }
 }
@@ -1384,12 +1433,41 @@ function applyLayerMaterials(save = true) {
   if (!model) return;
   bumpModel('appearance');
   model.specialOf = layerSpecialId;
-  renderer.setMaterialRules(state.specials, layerMaterialFor,
+  // Each layer's look, worked out once here (every layer change comes through here).
+  const looks = model.layers.map((_, i) => layerLook(i));
+  renderer.setMaterialRules(state.specials, (i) => looks[i] || null,
     (i) => (model.layers[i] && state.layerColor[model.layers[i].id]) || null, layerSpecialId);
+  buildSurfaceTable();
   buildLayerTree.refresh?.();
   renderFileInfo();
   if (save) saveEdits();
   redraw();
+}
+
+// What each object is made of, for the radiant temperature (utci.js's surfaceResponse of its energy
+// material, objectEnergy): typed arrays by object index, rho, tau, tauLong, eps, a and b, and mat
+// (the material's index in ENERGY_MATERIALS), with byMat each material's response; ver changes
+// with it. The renderer gets each object's tau for its sun test, which lets light through glass and
+// tree canopies.
+let surfaceTable = null;
+const responseOf = new Map(), materialIndex = new Map(ENERGY_MATERIALS.map((x, i) => [x.id, i]));
+function surfaceResponseOf(m) {
+  if (!responseOf.has(m.id)) responseOf.set(m.id, surfaceResponse(m));
+  return responseOf.get(m.id);
+}
+function buildSurfaceTable() {
+  const n = model.objects.length, T = { ver: (surfaceTable?.ver || 0) + 1, mat: new Int16Array(n).fill(-1) };
+  for (const k of ['rho', 'tau', 'tauLong', 'eps', 'a', 'b']) T[k] = new Float32Array(n);
+  model.objects.forEach((o, i) => {
+    const m = objectEnergy(o);
+    if (!m) return;
+    const r = surfaceResponseOf(m);
+    T.rho[i] = r.rho; T.tau[i] = r.tau; T.tauLong[i] = r.tauLong; T.eps[i] = r.eps; T.a[i] = r.a; T.b[i] = r.b;
+    T.mat[i] = materialIndex.get(m.id);
+  });
+  T.byMat = ENERGY_MATERIALS.map(surfaceResponseOf);
+  surfaceTable = T;
+  renderer.setObjectTransmittance(T.tau);
 }
 
 // Pictures embedded in the model, shown on their surfaces. Each image is decoded once (with its
@@ -1550,7 +1628,7 @@ function checkAnalysis(a, key, run, sync) {
 
 const history = { undo: [], redo: [], coalesce: null };
 const UNDO_LIMIT = 100;
-const editSnapshot = () => structuredClone({ layerMat: state.layerMat, layerColor: state.layerColor, layerSpecial: state.layerSpecial, objEdits: state.objEdits, blockSub: state.blockSub, blockMagic: state.blockMagic,
+const editSnapshot = () => structuredClone({ layerMat: state.layerMat, layerColor: state.layerColor, layerSpecial: state.layerSpecial, layerEnergy: state.layerEnergy, objEdits: state.objEdits, blockSub: state.blockSub, blockMagic: state.blockMagic,
   north: state.sun.north });
 
 // Call before a change. Repeated changes with the same key (dragging a slider or colour picker)
@@ -1595,7 +1673,7 @@ async function restoreEdits(e) {
   const magicChange = JSON.stringify(state.blockMagic) !== JSON.stringify(e.blockMagic);
   const objectsChange = magicChange || JSON.stringify(state.objEdits) !== JSON.stringify(e.objEdits) || JSON.stringify(state.blockSub) !== JSON.stringify(e.blockSub);
   const vegBefore = model.layers.map((_, i) => layerSpecialId(i) === MAT_VEGETATION).join();
-  Object.assign(state, { layerMat: structuredClone(e.layerMat), layerColor: structuredClone(e.layerColor), layerSpecial: structuredClone(e.layerSpecial), blockSub: structuredClone(e.blockSub), blockMagic: structuredClone(e.blockMagic) });
+  Object.assign(state, { layerMat: structuredClone(e.layerMat), layerColor: structuredClone(e.layerColor), layerSpecial: structuredClone(e.layerSpecial), layerEnergy: structuredClone(e.layerEnergy || {}), blockSub: structuredClone(e.blockSub), blockMagic: structuredClone(e.blockMagic) });
   const vegChange = vegBefore !== model.layers.map((_, i) => layerSpecialId(i) === MAT_VEGETATION).join();
   if (objectsChange) applyObjectEdits(e.objEdits);
   if (objectsChange || vegChange) await rebuildModel();
@@ -1615,13 +1693,17 @@ function loadEdits() {
   e = e || {};
   const ids = new Set(model.layers.map((l) => l.id));
   const known = (o) => Object.fromEntries(Object.entries(o || {}).filter(([k]) => ids.has(k)));
-  Object.assign(state, NO_EDITS(), { layerMat: known(e.layerMat), layerColor: known(e.layerColor), layerSpecial: known(e.layerSpecial) });
-  // Older saves kept the type with the material: 0 (plain colour) meant no magic material.
+  Object.assign(state, NO_EDITS(), { layerMat: known(e.layerMat), layerColor: known(e.layerColor), layerSpecial: known(e.layerSpecial),
+    layerEnergy: Object.fromEntries(Object.entries(known(e.layerEnergy)).filter(([, v]) => isEnergyMaterial(v))) });
   for (const [id, m] of Object.entries(state.layerMat)) {
-    if (m.type === undefined) continue;
-    const t = Math.round(Math.abs(m.type));
-    if (!(id in state.layerSpecial)) state.layerSpecial[id] = t;
-    state.layerMat[id] = t === MAT_WATER ? { alpha: m.alpha, gloss: m.gloss } : { rgb: m.rgb, alpha: m.alpha, gloss: m.gloss };
+    // Older saves kept the type with the material: 0 (plain colour) meant no magic material.
+    if (m.type !== undefined) {
+      const t = Math.round(Math.abs(m.type));
+      if (!(id in state.layerSpecial)) state.layerSpecial[id] = t;
+      if (t === MAT_WATER) delete m.rgb;
+    }
+    // Gloss and transparency were once set in the viewer too: only the colour is kept.
+    if (Array.isArray(m.rgb)) state.layerMat[id] = { rgb: m.rgb }; else delete state.layerMat[id];
   }
   for (const [id, set] of Object.entries(e.blockSub || {})) if (model.blocks.has(id) && SUB_SOURCES[set]) state.blockSub[id] = set;
   for (const [id, set] of Object.entries(e.blockMagic || {})) if (model.blocks.has(id) && MAGIC_BY_ID[set?.id]) state.blockMagic[id] = set;
@@ -1637,6 +1719,7 @@ function loadEdits() {
   const n = editCount(), parts = [];
   if (n.col) parts.push(`colours on ${n.col} layer${n.col > 1 ? 's' : ''}`);
   if (n.mat) parts.push(`materials on ${n.mat} layer${n.mat > 1 ? 's' : ''}`);
+  if (n.energy) parts.push(`energy materials on ${n.energy} layer${n.energy > 1 ? 's' : ''}`);
   if (n.obj) parts.push(`${n.obj.toLocaleString()} object${n.obj > 1 ? 's' : ''} changed`);
   if (n.blocks) parts.push(`sub-element settings on ${n.blocks.toLocaleString()} block${n.blocks > 1 ? 's' : ''}`);
   if (n.magic) parts.push(`magic blocks on ${n.magic.toLocaleString()} block${n.magic > 1 ? 's' : ''}`);
@@ -1759,7 +1842,7 @@ function openMaterialDialog(layers, anchor) {
   $('matPath').textContent = one ? (one.fullPath.includes('::') ? one.fullPath : '')
     : names.slice(0, 4).join(', ') + (names.length > 4 ? ` and ${names.length - 4} more` : '');
   $('matTitle').title = one ? one.fullPath : names.join(', ');
-  for (const id of ['matSpecialRow', 'matSpecialHint', 'matGlossRow', 'matAlphaRow']) $(id).hidden = !isMat;
+  for (const id of ['matSpecialRow', 'matSpecialHint']) $(id).hidden = !isMat;
   const sel = $('matSpecial');
   sel.querySelector('option[value=""]')?.remove();
   if (isMat) {
@@ -1767,23 +1850,57 @@ function openMaterialDialog(layers, anchor) {
     matMixed = {
       matSpecial: special === undefined,
       matColor: matSame((i) => rgbHex(layerLook(i).rgb)) === undefined,
-      matGloss: matSame((i) => layerLook(i).gloss) === undefined,
-      matAlpha: matSame((i) => layerLook(i).alpha) === undefined,
     };
     if (matMixed.matSpecial) sel.insertAdjacentHTML('afterbegin', '<option value="" disabled>Mixed</option>');
     sel.value = special ?? '';
     const look = layerLook(first);
     $('matColor').value = rgbHex(look.rgb);
-    $('matGloss').value = look.gloss;
-    $('matAlpha').value = 1 - look.alpha;
-    $('matReset').hidden = !layers.some((i) => editedMaterialLayers().has(L[i].id));
+    $('matReset').hidden = !layers.some((i) => editedMaterialLayers().has(L[i].id) || state.layerEnergy[L[i].id]);
   } else {
     matMixed = { matColor: matSame((i) => rgbHex(layerDisplayRgb(i))) === undefined };
     $('matColor').value = rgbHex(layerDisplayRgb(first));
     $('matReset').hidden = !layers.some((i) => state.layerColor[L[i].id]);
   }
   syncMaterialDialog();
+  // The energy material, in either view: Auto names what it gives when the layers agree.
+  const esel = $('matEnergy'), energy = matSame((i) => state.layerEnergy[L[i].id] ?? 'auto'), autoTo = matSame((i) => layerEnergyInfo(i).id);
+  matMixed.matEnergy = energy === undefined;
+  esel.querySelector('option[value=""]')?.remove();
+  esel.querySelector('option[value="auto"]').textContent = energy === 'auto' && autoTo ? `Auto (${energyMaterial(autoTo).name})` : 'Auto';
+  if (matMixed.matEnergy) esel.insertAdjacentHTML('afterbegin', '<option value="" disabled>Mixed</option>');
+  esel.value = energy ?? '';
+  syncEnergyHint();
   if (anchor) placePopover(dlg, anchor, 'layersPanel');
+}
+
+// Where the energy material comes from, and what it does with sunlight and heat.
+function syncEnergyHint() {
+  const info = layerEnergyInfo(matLayers[0]), m = energyMaterial(info.id), n = matLayers.length;
+  const same = matSame((i) => layerEnergyInfo(i).id) !== undefined;
+  const why = matMixed.matEnergy ? 'These layers have different energy material settings.'
+    : !info.auto ? (n > 1 ? `Chosen in this viewer, on all ${n}.` : 'Chosen in this viewer.')
+    : !same ? 'Auto: each layer from its own magic material, else the default (Concrete, unfinished).'
+    : info.from === 'magic' ? `Auto: from the ${SPECIAL[info.magic].name} magic material.`
+    : `Auto: ${info.magic ? `the ${SPECIAL[info.magic].name} magic material has none, so` : 'no magic material, so'} the default: ${energyMaterial(ENERGY_DEFAULT).name}.`;
+  const pct = (v) => `${Math.round(v * 100)}%`;
+  const props = matMixed.matEnergy || !same ? '' : [`Reflects ${pct(m.solarReflectance)} of sunlight`, m.solarTransmittance ? `lets ${pct(m.solarTransmittance)} through` : null,
+    `emissivity ${m.thermalEmissivity.toFixed(2)}`, `${m.density.toLocaleString()} kg/m³`, m.kind === 'vegetation' || m.kind === 'water' ? 'stays near air temperature (evaporates)' : null].filter(Boolean).join(' · ');
+  $('matEnergyHint').textContent = why;
+  $('matEnergyProps').textContent = props;
+  $('matEnergyProps').hidden = !props;
+}
+
+// A new energy material for the layers in the window (an undo step). Its colour shows unless the
+// user has set one, which stays.
+function onEnergyEdit() {
+  const L = model.layers, v = $('matEnergy').value;
+  recordUndo(`Change energy material (${matWhat()})`);
+  for (const i of matLayers) {
+    if (v === 'auto') delete state.layerEnergy[L[i].id]; else state.layerEnergy[L[i].id] = v;
+  }
+  applyLayerMaterials();
+  openMaterialDialog(matLayers);
+  if (state.sel.ids.length) showInspector();
 }
 const refreshMaterialDialog = () => { if (matOpen()) openMaterialDialog(matLayers); };
 
@@ -1850,15 +1967,12 @@ function syncMaterialDialog() {
   };
   const differ = matMixed.matColor ? ' The colours differ; picking one sets it on all of them.' : '';
   if (isMat) {
-    const first = matLayers[0], info = layerSpecialInfo(first), look = layerLook(first), name = info.id ? SPECIAL[info.id].name : '';
+    const first = matLayers[0], info = layerSpecialInfo(first), name = info.id ? SPECIAL[info.id].name : '';
     const off = !state.specials && matLayers.some((i) => layerSpecialId(i)) ? ' Magic materials are off (Magic in the render mode menu).' : '';
     if (one) {
-      // The magic material and why; then where the colour comes from.
-      const l = L[first];
+      // The magic material and why.
       $('matSpecialHint').textContent = (info.auto ? (info.id ? `Auto: ${name}. ` : '') : '') + specialReason(info) + off;
-      $('matSource').textContent = 'Render material, used in Rendered view. ' + (state.layerMat[l.id] ? 'Set in this viewer.'
-        : look.special ? `Colour: the ${name} default.`
-        : l.materialName ? `From the file's material “${l.materialName}”.` : 'No material in the file (default).');
+      $('matSource').textContent = 'Material: its look in Rendered view, and what it is made of.';
     } else {
       // With Auto, each layer has its own match.
       const ids = matLayers.map(layerSpecialId), names = [...new Set(ids.filter(Boolean).map((id) => SPECIAL[id].name))];
@@ -1867,18 +1981,22 @@ function syncMaterialDialog() {
         : !info.auto ? (info.id ? `${name} on all ${n}, chosen in this viewer.` : 'Turned off in this viewer.')
         : !matched ? 'Auto: none of these layers match a magic material.'
         : `Auto: ${names.join(', ')} on ${matched === n ? `all ${n}` : `${matched} of ${n}`}.`) + off;
-      $('matSource').textContent = 'Render material, used in Rendered view. ' + (setHere((id) => state.layerMat[id]) || 'From the file.') + differ;
+      $('matSource').textContent = 'Material: its look in Rendered view, and what it is made of.' + differ;
     }
-    const tones = matLayers.some((i) => { const s = layerLook(i).special; return s && SPECIAL[s].tones; });
-    $('matColorLabel').textContent = tones ? 'Base colour' : 'Colour';
-    $('matColorRow').title = tones ? 'A magic material varies around this colour; any colour keeps the variation.' : '';
   } else {
     $('matSource').textContent = 'Display colour, used in Shaded view. ' + (setHere((id) => state.layerColor[id]) || 'From the file.') + differ;
-    $('matColorLabel').textContent = 'Colour';
-    $('matColorRow').title = '';
   }
-  $('matAlphaOut').textContent = matMixed.matAlpha ? 'Mixed' : Math.round($('matAlpha').value * 100) + '%';
-  $('matGlossOut').textContent = matMixed.matGloss ? 'Mixed' : Math.round($('matGloss').value * 100) + '%';
+  // The colour button: the colour and where it comes from; ↺ when it is set in the viewer.
+  const sources = matLayers.map((i) => lookSource(isMat ? layerLook(i) : null, i)), src = sources[0];
+  const srcSame = new Set(sources.map((x) => x.short)).size === 1, colours = [...new Set(matLayers.map((i) => rgbHex(isMat ? layerLook(i).rgb : layerDisplayRgb(i))))];
+  $('matColorChip').style.background = colours.length > 1 ? `linear-gradient(135deg, ${colours[0]} 50%, ${colours[1]} 50%)` : colours[0];
+  $('matColorFrom').textContent = colours.length > 1 ? (srcSame ? `Mixed · ${src.short.toLowerCase()}` : 'Mixed') : srcSame ? src.short : 'Mixed sources';
+  const tones = isMat && matLayers.some((i) => { const s = layerLook(i).special; return s && SPECIAL[s].tones; });
+  $('matColorLabel').textContent = tones ? 'Base colour' : 'Colour';
+  const tonesNote = tones ? ' A magic material varies around this colour; any colour keeps the variation.' : '';
+  $('matColorPick').title = (one || srcSame ? src.long + '.' : 'The colours come from different places.') + ' Click to set a colour.' + tonesNote;
+  $('matColorReset').hidden = !matLayers.some((i) => (isMat ? state.layerMat[L[i].id] : state.layerColor[L[i].id]));
+  $('matColorReset').title = isMat ? 'Reset: use the colour of the energy, magic or file material' : 'Reset: use the layer’s colour in the file';
   const own = matLayers.flatMap((i) => objectsNotFollowingLayer(i, matKind));
   const what = isMat ? 'material' : 'colour', many = own.length > 1;
   $('matOwn').innerHTML = own.length
@@ -1890,35 +2008,26 @@ function syncMaterialDialog() {
 // so each layer keeps its other settings.
 function onMaterialEdit(e) {
   const L = model.layers, field = e?.target.id || '';
-  const what = matKind === 'colour' ? 'layer colour' : field === 'matSpecial' ? 'magic material' : { matGloss: 'layer gloss', matAlpha: 'layer transparency' }[field] || 'layer material';
+  const what = matKind === 'colour' ? 'layer colour' : field === 'matSpecial' ? 'magic material' : 'layer colour';
   recordUndo(`Change ${what} (${matWhat()})`, field === 'matSpecial' ? null : `${matKind}:${matLayers.map((i) => L[i].id).join(',')}:${field}`);
   if (matKind === 'colour') {
     const rgb = hexRgb($('matColor').value);
     for (const i of matLayers) state.layerColor[L[i].id] = [...rgb];
   } else if (field === 'matSpecial') {
-    // A new magic material starts from its own default colour (other settings are kept).
+    // A new magic material; a colour set by the user stays.
     const v = $('matSpecial').value;
     let veg = false;
     for (const i of matLayers) {
       const id = L[i].id, wasVeg = layerSpecialId(i) === MAT_VEGETATION;
       if (v === 'auto') delete state.layerSpecial[id]; else state.layerSpecial[id] = +v;
-      const m = state.layerMat[id];
-      if (m) {
-        delete m.rgb;
-        if (m.alpha >= 1 && !m.gloss) delete state.layerMat[id];
-      }
       if (wasVeg !== (layerSpecialId(i) === MAT_VEGETATION)) veg = true;
     }
     // Foliage uses smoothed normals, which are built with the batches.
     if (veg) rebuildModel();
   } else {
-    // A layer without its own colour keeps following the file or its magic material.
-    const key = { matColor: 'rgb', matAlpha: 'alpha', matGloss: 'gloss' }[field];
-    const v = key === 'rgb' ? hexRgb($('matColor').value) : key === 'alpha' ? 1 - +$('matAlpha').value : +$('matGloss').value;
-    for (const i of matLayers) {
-      const id = L[i].id, prev = state.layerMat[id], look = layerLook(i);
-      state.layerMat[id] = { ...(prev?.rgb ? { rgb: prev.rgb } : {}), alpha: look.alpha, gloss: look.gloss, [key]: key === 'rgb' ? [...v] : v };
-    }
+    // The colour set in the viewer; a layer without one follows its energy, magic or file material.
+    const rgb = hexRgb($('matColor').value);
+    for (const i of matLayers) state.layerMat[L[i].id] = { rgb: [...rgb] };
   }
   applyLayerMaterials();
   if (field === 'matSpecial') openMaterialDialog(matLayers); // the colours change with it
@@ -1934,10 +2043,23 @@ function onMaterialEdit(e) {
 function bindMaterialDialog() {
   $('matSpecial').innerHTML = '<option value="0">Always off</option><option value="auto">Auto</option>' +
     MATERIAL_RULES.map((r) => `<option value="${r.id}">${r.name}</option>`).join('');
-  for (const id of ['matColor', 'matGloss', 'matAlpha']) $(id).addEventListener('input', onMaterialEdit);
+  $('matColor').addEventListener('input', onMaterialEdit);
   $('matSpecial').addEventListener('change', onMaterialEdit);
-  // A drag of a slider or the colour picker is one undo step; it ends with the change event.
-  for (const id of ['matColor', 'matGloss', 'matAlpha']) $(id).addEventListener('change', endUndoGroup);
+  // The energy materials, by group; Auto first.
+  $('matEnergy').innerHTML = '<option value="auto">Auto</option>' + ENERGY_GROUPS.map((g) => `<optgroup label="${escapeHtml(g)}">${
+    ENERGY_MATERIALS.filter((m) => m.group === g).map((m) => `<option value="${m.id}">${escapeHtml(m.name)}</option>`).join('')}</optgroup>`).join('');
+  $('matEnergy').addEventListener('change', onEnergyEdit);
+  // A drag in the colour picker is one undo step; it ends with the change event.
+  $('matColor').addEventListener('change', endUndoGroup);
+  // ↺: back to the colour the layer inherits.
+  $('matColorReset').addEventListener('click', () => {
+    const L = model.layers;
+    recordUndo(`Reset layer colour (${matWhat()})`);
+    for (const i of matLayers) delete state[matKind === 'colour' ? 'layerColor' : 'layerMat'][L[i].id];
+    applyLayerMaterials();
+    openMaterialDialog(matLayers);
+    if (state.sel.ids.length) showInspector();
+  });
   const close = () => { $('matDialog').hidden = true; matLayers = []; endUndoGroup(); };
   $('matClose').addEventListener('click', close);
   $('matDone').addEventListener('click', close);
@@ -1951,6 +2073,7 @@ function bindMaterialDialog() {
       const wasVeg = layerSpecialId(i) === MAT_VEGETATION;
       delete state.layerMat[id];
       delete state.layerSpecial[id];
+      delete state.layerEnergy[id];
       if (wasVeg !== (layerSpecialId(i) === MAT_VEGETATION)) veg = true;
     }
     if (veg) rebuildModel();
@@ -2058,13 +2181,15 @@ function applyViewerEdits(rhino, src, k) {
     const l = model.layers.find((x) => x.id === id);
     if (mine(l)) { const layer = lt.findId(guidOf(l)); if (layer) layer.color = rgba(c); }
   }
-  for (const id of editedMaterialLayers()) {
+  // A Rhino material for each layer whose look was changed in the viewer (with magic materials
+  // shown, as Rhino has none), and the energy material chosen as the layer's user text.
+  for (const id of new Set([...editedMaterialLayers(), ...Object.keys(state.layerEnergy)])) {
     const L = model.layers.find((x) => x.id === id);
     if (!mine(L)) continue;
     const i = model.layers.indexOf(L), layer = lt.findId(guidOf(L));
     if (!layer) continue;
-    const sp = layerSpecialId(i), set = state.layerMat[id];
-    const o = { rgb: set?.rgb || (sp ? SPECIAL[sp].rgb : L.materialRgb), alpha: set ? set.alpha : sp ? 1 : L.materialAlpha, gloss: set?.gloss || 0 };
+    const sp = layerSpecialId(i), o = layerLook(i, true);
+    if (state.layerEnergy[id]) layer.setUserString(ENERGY_USER_TEXT, state.layerEnergy[id]);
     const m = new rhino.Material();
     m.name = sp ? `${SPECIAL[sp].name} – ${L.name}` : `${L.name} (viewer)`;
     m.diffuseColor = rgba(o.rgb);
@@ -2337,8 +2462,8 @@ function sourceControl(objs) {
     const o = objs[0], look = o.look;
     const chip = (rgb) => `<span class="chip" style="background:${rgbHex(rgb)}"></span>`;
     if (isMat) {
-      const set = look.mLayer >= 0 && layerMaterialFor(look.mLayer), sp = look.mLayer >= 0 ? layerLook(look.mLayer).special : 0;
-      const what = set?.rgb ? 'Layer material set in this viewer' : sp ? `${SPECIAL[sp].name} default` : escapeHtml(materialLabel(look.mi));
+      const ll = look.mLayer >= 0 ? layerLook(look.mLayer) : null, sp = ll ? ll.special : 0;
+      const what = ll ? escapeHtml(lookSource(ll).long) : escapeHtml(materialLabel(look.mi));
       html += `<div class="fine">${chip(shownMaterialRgb(look))}${what}${sp ? ` · magic material: ${SPECIAL[sp].name.toLowerCase()} (layer ${escapeHtml(model.layers[look.mLayer].name)})` : ''}</div>`;
     } else {
       html += `<div class="fine">${chip(shownRgb(look))}${rgbHex(shownRgb(look))}</div>`;
@@ -2368,6 +2493,7 @@ function showInspector() {
       ['Type', o.k === 'inst' ? `Block · ${blockLink(o.idef)}` : escapeHtml(o.type), true],
       ['Layer', layerLink(o.layer), true],
       srcRow,
+      ['Energy material', objectEnergy(o)?.name || '—'],
       ['Size', sizeText],
       ['Triangles', o.triangles.toLocaleString()],
       ...o.userText.map(([k, v]) => [k, v]),
@@ -2387,6 +2513,7 @@ function showInspector() {
       ['Types', types.slice(0, 4).map(([t, n]) => `${n} × ${model.blocks.has(t) ? `Block · ${blockLink(t)}` : escapeHtml(t)}`).join('<br>') + (types.length > 4 ? `<br>and ${types.length - 4} more` : ''), true],
       ['Layers', layers.slice(0, 4).map(([l]) => layerLink(l)).join('<br>') + (layers.length > 4 ? `<br>and ${layers.length - 4} more` : ''), true],
       srcRow,
+      ['Energy material', (() => { const e = new Set(objs.map((o) => objectEnergy(o)?.name).filter(Boolean)); return e.size === 1 ? [...e][0] : e.size ? `${e.size} different` : '—'; })()],
       ['Extent', sizeText],
       ['Triangles', objs.reduce((s, o) => s + o.triangles, 0).toLocaleString()],
     ];
@@ -4235,15 +4362,17 @@ var windTool = createWindTool({ // var: the hooks below may run before this line
 
 // The Measure widget (measure.js). Picking uses the marker that shows where a person would be placed.
 var measureTool = createMeasureTool({ // var: as windTool
-  $, get model() { return model; }, pickAt, toScreen, Dialog, redraw,
+  $, get model() { return model; }, pickAt, toScreen, viewRay, Dialog, redraw,
   hoverPoint: () => state.walkMarker?.p ?? null,
+  cursor: () => hoverAt,
+  shift: () => shiftDown,
   canPick: () => !moving(),
   onPicking: (on) => {
     canvas.classList.toggle('measuring', on);
     if (on) {
       setPersonPlacing(false);
       setExposurePicking(false);
-      $('walkPlaceHint').innerHTML = 'Click two points to measure between · drag to move the view · <kbd>Esc</kbd> to cancel';
+      $('walkPlaceHint').innerHTML = 'Click two points to measure between · hold <kbd>Shift</kbd> to keep to an axis · drag to move the view · <kbd>Esc</kbd> to cancel';
       $('walkPlaceHint').hidden = false;
       if (hoverAt) showWalkMarker(hoverAt);
       canvas.focus();
@@ -5302,7 +5431,7 @@ function bindWalkPanel() {
 // its key (sunlightKey). Like the sky view and surroundings, it is for the current subject only
 // (see syncSubject).
 let sunlight = null, sunlightAt = 0, sunlightBusy = false, sunlightLater = 0;
-const sunlightKey = (eye) => [eye.map((v) => v.toFixed(4)), sunKey().join(), modelKey('objects', 'visibility')].join('|');
+const sunlightKey = (eye) => [eye.map((v) => v.toFixed(4)), sunKey().join(), modelKey('objects', 'visibility', 'appearance')].join('|');
 function checkSunlight() {
   syncSubject();
   const now = performance.now();
@@ -5324,19 +5453,39 @@ function checkSunlight() {
     setSunlight(r);
   }).finally(() => { sunlightBusy = false; });
 }
-// The ray from eye towards the sun (pos, above the horizon): { key, lit, by, dist }, or null.
-function sunRay(eye, pos) {
+// The ray from eye towards the sun (pos, above the horizon): { key, lit, by, dist } (in shade), or
+// { key, lit, tau, through } (in sun, through: the names of the energy materials it comes through,
+// tau the share of the sun that does, 1 in the open), or null. Glass and tree canopies let some sun
+// through (surfaceTable): past one, the ray goes on; each object counts once, however many of its
+// faces the ray crosses.
+const SUN_RAY_HITS = 8;
+async function sunRay(eye, pos) {
   const d = sunVector(pos.azimuth, pos.altitude, state.sun.north), u = 1 / (METRES_PER_UNIT[model.units] || 1);
   const [mn, mx] = visibleBounds(), far = V3.len(V3.sub(eye, V3.scale(V3.add(mn, mx), 0.5))) + V3.len(V3.sub(mx, mn)) / 2 + u;
   // A one-pixel orthographic view along the ray: pixel (W/2 - 0.5, H/2 - 0.5) is its centre.
   const W = renderer.width, H = renderer.height, hh = 0.005 * u * H;
-  const view = M4.lookAt(eye, V3.add(eye, d), Math.abs(d[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1]);
-  const key = sunlightKey(eye), m = model;
-  return renderer.pick(W / 2 - 0.5, H / 2 - 0.5, M4.mul(M4.ortho(hh, W / H, 0.05 * u, far), view), frameState()).then((h) => {
+  const key = sunlightKey(eye), m = model, crossed = new Set(), through = [];
+  let from = eye, tau = 1;
+  for (let i = 0; i < SUN_RAY_HITS; i++) {
+    const view = M4.lookAt(from, V3.add(from, d), Math.abs(d[2]) > 0.99 ? [0, 1, 0] : [0, 0, 1]);
+    const h = await renderer.pick(W / 2 - 0.5, H / 2 - 0.5, M4.mul(M4.ortho(hh, W / H, (i ? 0.001 : 0.05) * u, far), view), frameState());
     if (model !== m) return null;
-    const layer = h && model.layers[model.objects[h.id]?.layer];
-    return h ? { key, lit: false, by: layer?.name, dist: V3.len(V3.sub(h.p, eye)) / u } : { key, lit: true };
-  });
+    if (!h) return { key, lit: true, tau, through };
+    const t = surfaceTable?.tau[h.id] || 0;
+    if (!(t > 0)) {
+      const layer = model.layers[model.objects[h.id]?.layer];
+      return { key, lit: false, by: layer?.name, dist: V3.len(V3.sub(h.p, eye)) / u };
+    }
+    if (!crossed.has(h.id)) {
+      crossed.add(h.id);
+      tau *= t;
+      const name = ENERGY_MATERIALS[surfaceTable.mat[h.id]]?.name;
+      if (name && !through.includes(name)) through.push(name);
+    }
+    from = V3.add(h.p, V3.scale(d, 0.01 * u)); // just past it, clear of its own face
+  }
+  // Through more than that: taken to be in shade.
+  return { key, lit: false, by: through.join(', '), dist: 0 };
 }
 
 function setSunlight(s) {
@@ -5362,6 +5511,7 @@ function sunState(r) {
   if (!r || r.missing) return ['lit', '<b>In sunlight</b>'];
   const w = `${Math.round(r.beam)} W/m² direct`;
   if (r.sim?.shade != null && r.sim.shade < 0.55) return ['cloud', `<b>Under a simulated cloud</b> · ${w}`];
+  if (s.through?.length) return [r.beam < WEAK_SUN ? 'weak' : 'lit', `<b>In sun through ${escapeHtml(s.through.join(' and '))}</b> · ${w}, ${Math.round(r.tau * 100)}% of it`];
   if (r.beam < WEAK_SUN) return ['weak', `<b>In weak sunlight</b> · ${w}`];
   return ['lit', `<b>In sunlight</b> · ${w}${r.sim?.shade != null ? ' between simulated clouds' : ''}`];
 }
@@ -5590,6 +5740,14 @@ function toScreen(p) {
 
 // Where the line of sight through a screen point meets the level plane at height z, or null.
 function levelPoint(e, z) {
+  const { o, d } = viewRay(e);
+  if (Math.abs(d[2]) < 1e-9) return null;
+  const k = (z - o[2]) / d[2];
+  return k > 0 ? V3.add(o, V3.scale(d, k)) : null;
+}
+
+// The line of sight through a screen point: { o (where it starts), d (its direction, not unit) }.
+function viewRay(e) {
   const r = canvas.getBoundingClientRect(), nx = ((e.clientX - r.left) / r.width) * 2 - 1, ny = 1 - ((e.clientY - r.top) / r.height) * 2;
   const c = camera, aspect = r.width / r.height;
   let o = c.eye, d;
@@ -5600,9 +5758,7 @@ function levelPoint(e, z) {
     const t = Math.tan(c.fov / 2);
     d = V3.add(c.forward, V3.add(V3.scale(c.right, nx * t * aspect), V3.scale(c.up, ny * t)));
   }
-  if (Math.abs(d[2]) < 1e-9) return null;
-  const k = (z - o[2]) / d[2];
-  return k > 0 ? V3.add(o, V3.scale(d, k)) : null;
+  return { o, d };
 }
 
 // The person under a screen point, or null: the nearest of those whose line from their feet to
@@ -5955,19 +6111,50 @@ function comfortFor(w, a, sl, sv, su) {
   // over the camera if there is one (the same cloud field as the sky and its shadows). The
   // surroundings keep the hour's average: ground and walls do not cool as a cloud passes.
   const sim = comfortClouds(pos, a?.eye || camera.eye);
-  const beam = sim?.shade != null ? sim.gap * sim.shade : w.directNormal;
+  // Through glass or a tree canopy (sunRay), only the share they let through.
+  const tau = sun && sl.tau != null ? sl.tau : 1;
+  const beam = (sim?.shade != null ? sim.gap * sim.shade : w.directNormal) * tau;
   // Without a location the sun's height is unknown: the skylight is still counted, the sun on the
   // person and on the surroundings are not. Only the sky seen counts for the skylight and the cold
-  // sky; the rest of the view is surfaces, which reflect light onto the person and, where the sun is
-  // on them, are warmer than the air (surroundingsGains). Without a model, open ground in the sun.
-  const seen = model && sv ? sv.sky : 1, view = model && su ? su.view : openGroundView(pos ? pos.altitude : 0);
-  const g = surroundingsGains(view, w.directNormal, w.diffuseHorizontal ?? 0);
-  const sc = solarCal(pos ? pos.altitude : 0, beam, w.diffuseHorizontal ?? 0, { lit: !!sun, posture, sharp: personSharp(pos, a?.facing || 'side'), skyView: seen, reflectedFlux: g.reflectedFlux });
+  // sky (through glass and canopies, the share they let through; long-wave not through glass); the
+  // skylight weights each part of the sky by how bright it is (a Perez sky, brightest round the sun).
+  // The rest of the view is surfaces, which reflect light onto the person and are warmer than the air
+  // by the sun and skylight on them, by what they are made of (surroundingsGains). Without a model,
+  // open ground of the default material in the sun.
+  const dif = w.diffuseHorizontal ?? 0, sky = model && sv ? skyOf(sv) : null;
+  const seen = sky ? sky.short : 1, seenLong = sky ? sky.long : 1;
+  const skyLight = sky ? skyLightSeen(sky, SKY_N, perezBlocks(pos, w)) : 1;
+  const view = model && su ? su.view : openGroundView(pos ? pos.altitude : 0, surfaceResponseOf(energyMaterial(ENERGY_DEFAULT)));
+  const tSky = w.horizontalInfrared > 0 ? skyTemperature(w.horizontalInfrared) : null;
+  const g = surroundingsGains(view, w.directNormal, dif, ta, tSky);
+  const sc = solarCal(pos ? pos.altitude : 0, beam, dif, { lit: !!sun, posture, sharp: personSharp(pos, a?.facing || 'side'), skyView: skyLight, reflectedFlux: g.reflectedFlux });
   const dSurr = g.warmth;
-  const dSky = skyLongwaveMrtDelta(w.horizontalInfrared, ta, seen); // the cold sky, day and night
+  // The cold sky, day and night: seen, and mirrored in bare metal.
+  const dSky = skyLongwaveMrtDelta(w.horizontalInfrared, ta, seenLong) + g.mirror;
   const tr = ta + sc.total + dSurr + dSky;
   // Wind below the UTCI's 0.5 m/s is raised to it (utci does), so it is not counted as out of range.
-  return { w, pos, sun, sim, beam, ta, rh, va, tr, sc, dSurr, dSky, seen, view, value: utci(ta, tr, va, rh), inRange: utciInRange(ta, tr, Math.max(va, UTCI_WIND_MIN), rh) };
+  return { w, pos, sun, sim, beam, tau, ta, rh, va, tr, sc, dSurr, dSky, seen, skyLight, view, value: utci(ta, tr, va, rh), inRange: utciInRange(ta, tr, Math.max(va, UTCI_WIND_MIN), rh) };
+}
+
+// The sky seen in the sky view sv (skyview.js's skySeen, through what lets light through), kept
+// with it until what objects are made of changes.
+function skyOf(sv) {
+  const ver = surfaceTable?.ver || 0;
+  if (sv.seenSky?.ver !== ver) sv.seenSky = { ver, ...skySeen(sv.data, SKY_N, surfaceTable) };
+  return sv.seenSky;
+}
+// How bright each block of the sky is (skyview.js's skyBlocks) in a Perez sky, for the sun at pos and
+// the weather w; null (an even sky) with no sun or no skylight. The last one is kept.
+let perezLast = null;
+function perezBlocks(pos, w) {
+  const dni = w.directNormal ?? 0, dhi = w.diffuseHorizontal ?? 0;
+  if (!pos || pos.altitude <= 0 || !(dhi > 0)) return null;
+  const key = [pos.azimuth, pos.altitude, state.sun.north, dni, dhi, state.sun.doy].join('|');
+  if (perezLast?.key !== key) {
+    const s = sunVector(pos.azimuth, pos.altitude, state.sun.north), z = ((90 - pos.altitude) * Math.PI) / 180;
+    perezLast = { key, bright: perezSky(skyBlocks(SKY_N).patches, s, z, Math.max(0, dni), dhi, state.sun.doy) };
+  }
+  return perezLast.bright;
 }
 
 // The simulated cloud over the person: null with the option off; { off: reason } when there are no
@@ -6033,17 +6220,29 @@ function comfortInputsHtml(r, where = true) {
     ? `${f(r.beam, 0)} W/m² direct ${under ? 'under a simulated cloud' : 'between simulated clouds'} (hourly average ${f(r.w.directNormal, 0)})`
     : `${f(r.w.directNormal, 0)} W/m² direct`;
   const sunRow = !pos ? 'No location: shade assumed' : pos.altitude <= 0 || s?.night ? 'Night' : !s ? 'Checking…'
-    : s.lit ? (r.w.directNormal > 0 ? `<b>In sunlight</b> · ${direct}, ${f(pos.altitude, 0)}° up` : '<b>In sunlight</b> · no direct sun in the weather file')
+    : s.lit ? (r.w.directNormal > 0 ? `<b>In sunlight</b>${s.through?.length ? ` through ${escapeHtml(s.through.join(' and '))} (${f(r.tau * 100, 0)}% of it)` : ''} · ${direct}, ${f(pos.altitude, 0)}° up` : '<b>In sunlight</b> · no direct sun in the weather file')
       : `<b>In shade</b> · ${shadeText(s)}`;
   return `<dl class="wx">
     <dt>Air temperature</dt><dd><b>${f(r.ta)}</b> °C</dd>
     <dt>Relative humidity</dt><dd><b>${f(r.rh, 0)}</b>%</dd>
     <dt>Wind</dt><dd>${f(r.w.windSpeed)} × ${f(C.wind, 2)} = <b>${f(r.va)}</b> m/s</dd>
     <dt>Sun</dt><dd>${sunRow}</dd>
-    <dt>Sky seen</dt><dd>${!model ? 'All of it (no model)' : skyView ? `<b>${f(r.seen * 100, 0)}</b>% · from the model` : 'Working it out…'}</dd>
+    <dt>Sky seen</dt><dd>${!model ? 'All of it (no model)' : skyView ? `<b>${f(r.seen * 100, 0)}</b>%${Math.abs(r.skyLight - r.seen) >= 0.005 ? ` · ${f(r.skyLight * 100, 0)}% of the skylight` : ''} · from the model` : 'Working it out…'}</dd>
+    <dt>Surfaces seen</dt><dd>${surfacesSeenText(r.view)}</dd>
     <dt>Surfaces in sun</dt><dd>${!r.pos || r.pos.altitude <= 0 ? 'None (no sun)' : `<b>${f(r.view.sunlit * 100, 0)}</b>% of those seen${!model ? ' (open ground, no model)' : surroundings ? '' : ' · working it out…'}`}</dd>
     <dt>Radiant temp.</dt><dd><b>${f(r.tr)}</b> °C ${radiantParts(r, f)}</dd></dl>
     ${where ? `<div class="fine">${analysisWhere()}</div>` : ''}`;
+}
+
+// The materials of the surfaces seen (view.mats, by share of the view; those under 5% left out), for
+// the Thermal comfort details.
+function surfacesSeenText(view) {
+  if (!model) return `${escapeHtml(energyMaterial(ENERGY_DEFAULT).name)} (open ground, no model)`;
+  if (!view?.mats) return 'Working it out…';
+  const total = view.mats.reduce((a, v) => a + v, 0);
+  if (!(total > 0)) return 'None';
+  const top = [...view.mats].map((v, i) => [v / total, i]).filter(([v]) => v >= 0.05).sort((p, q) => q[0] - p[0]).slice(0, 4);
+  return top.map(([v, i]) => `${escapeHtml(ENERGY_MATERIALS[i].name)} <b>${Math.round(v * 100)}</b>%`).join(' · ') || 'Many, each under 5%';
 }
 
 // What the radiant temperature adds to the air temperature, part by part (those that add anything).
@@ -6066,9 +6265,9 @@ function showComfortHelp() {
   Dialog.open({ title: 'Thermal comfort', html: true, width: 400, body: `<p>The Universal Thermal Climate Index (UTCI) is the air temperature that would feel the same in calm, shaded, reference conditions. 9 to 26 °C is <b>no thermal stress</b>.</p>
     <p>It is estimated where the selected <b>person</b> stands (Tools → Person places people; click one to select them), or where you are while walking, at the Date and Time widgets' date and time, from the weather file: the air temperature and humidity as they are, and the wind speed times the <b>wind factor</b> (set in the Person widget, for everyone). The factor stands in for shelter, which the viewer cannot work out yet: 1 is the open-ground wind of the weather file, lower values are more sheltered. It starts at 0.5, a typical allowance for the shelter of streets and buildings compared with the open site where weather files are recorded (at 10 m, which is the height the UTCI expects). The UTCI was fitted for wind speeds from 0.5 m/s, so slower winds, including calm, are counted as 0.5 m/s.</p>
     <p>The <b>mean radiant temperature</b> starts from the air temperature, and sunlight and skylight on the person are added by the SolarCal method (ASHRAE 55, Appendix C), from the weather file's radiation for the hour: <b>skylight</b> (its diffuse radiation), in sun or shade, and the <b>direct sun</b> on the person when the camera is in sunlight. Whether the person stands or sits (<b>Posture</b>, in their card) and which way they face (turn them by dragging) change how much of the body the direct sun falls on.</p>
-    <p>The ground and walls the person sees add two more parts. Every surface seen, all round and above and below the horizon, is tested for sun, as the sun exposure tool does, and counts by its share of the view (<b>Surfaces in sun</b> in the details). <b>Reflected light</b>: the surfaces reflect a quarter of the sun and skylight on them onto the person. <b>Sun-warmed surfaces</b>: those in sun are warmer than the air by the sun they absorb (about 25 °C for sunlit paving at midday in summer), which warms the person too; those in shade are taken to be at the air temperature. So in a building's shadow the ground round about is mostly shaded and adds little, and a sunlit street adds most. Where nothing is drawn below the horizon, open ground in the sun is assumed, and without a model, open ground all round.</p>
-    <p>The <b>cold sky</b> takes some off, day and night: the sky is colder than the air, much colder when it is clear, and the half of the body facing it loses heat to it. Its temperature comes from the weather file's horizontal infrared radiation, as ladybug-comfort works it out; ground and walls are taken to be at the air temperature.</p>
-    <p>Only the sky the person can see counts for the skylight and the cold sky: the share of the sky the person sees, as the <b>Sky view</b> widget (Tools) works it out from what is shown, under <b>Sky seen</b> in the details. Not counted yet: surfaces heating up and cooling down over the day (a surface is as warm as the sun on it now), their materials, and light reflected more than once.</p>
+    <p>The ground and walls the person sees add two more parts. Every surface seen, all round and above and below the horizon, is tested for sun, as the sun exposure tool does, and counts by its share of the view (<b>Surfaces in sun</b> in the details), by what it is made of: its layer's <b>Energy material</b> (Layers: double-click a layer), named under <b>Surfaces seen</b>. <b>Reflected light</b>: the surfaces reflect their share of the sun and skylight on them onto the person (a quarter for typical paving, three-quarters for white render, very little for water). <b>Sun-warmed surfaces</b>: a surface is warmer than the air by the sun and skylight it takes up, less what it loses to a sky colder than the air, so sunlit paving at midday in summer is 20 to 30 °C above the air. Grass, trees and water stay much cooler, as they spend sunlight evaporating water; heavy materials such as concrete warm less than light ones such as thin metal, which stands in for their storing heat over the day. Shiny metal gives off little heat and mirrors the cold sky instead. Where nothing is drawn below the horizon, open ground in the sun is assumed, of the material the person stands on, and without a model, open ground of unfinished concrete.</p>
+    <p>The <b>cold sky</b> takes some off, day and night: the sky is colder than the air, much colder when it is clear, and the half of the body facing it loses heat to it. Its temperature comes from the weather file's horizontal infrared radiation, as ladybug-comfort works it out.</p>
+    <p>Only the sky the person can see counts for the skylight and the cold sky: the share of the sky the person sees, as the <b>Sky view</b> widget (Tools) works it out from what is shown, under <b>Sky seen</b> in the details. The skylight counts each part of the sky by how bright it is (Perez's sky, brightest round the sun), so in shade, with the sky round the sun hidden, the share of the skylight seen is less than the share of the sky. <b>Glass and tree canopies</b> let some sun through, by their energy material: the sun on the person and on the surfaces is cut to that share, and the sky beyond them partly counts (for the cold sky, not through glass, which long-wave radiation does not pass). Not counted yet: how surfaces heat up and cool down over the hours before (at night they are taken to be at the air temperature), mirror-like reflections from glass, and light reflected more than once.</p>
     <p><b>Clouds.</b> By default the sun on the person is the weather file's direct radiation for the hour: an average, which already allows for the cloud that hour by dimming the sun evenly. This is how comfort is normally assessed (hour by hour, as Ladybug does), and it does not change as the drawn clouds pass.</p>
     <p><b>Include simulated clouds</b> counts the cloud over the person instead, so the UTCI follows the clouds you see: in a gap the sun is as strong as between the clouds that hour, under a cloud it drops to a tenth, which typically moves the UTCI by a few degrees in summer. The clouds themselves are invented: the weather file gives only how much of the sky is cloudy, so where each cloud is, and when one crosses the sun, is a random pattern, not a record. Averaged over time the two ways agree, so use the hourly figure for assessments and the simulated one to show what a passing cloud does. The warmth of sunlit surroundings keeps the hour's average either way, since ground and walls do not cool as a cloud passes. The option needs the sun and the weather switched on, and an hour with some cloud.</p>` });
 }
@@ -6093,7 +6292,7 @@ const MRT_PARTS = [
   { id: 'direct', label: 'Sun on you', title: 'The direct sun on the person, in sunlight only (SolarCal)', of: (r) => r.sc.direct },
   { id: 'diffuse', label: 'Skylight', title: 'Diffuse light from the sky seen, in sun or shade (SolarCal)', of: (r) => r.sc.diffuse },
   { id: 'reflected', label: 'Reflected light', title: 'Sun and skylight reflected onto the person by the ground and walls seen, in sun or shade', of: (r) => r.sc.reflected },
-  { id: 'surr', label: 'Warm surfaces', title: 'Warmth from the ground and walls seen that are in sun, warmer than the air', of: (r) => r.dSurr },
+  { id: 'surr', label: 'Warm surfaces', title: 'Warmth from the ground and walls seen, warmed by the sun and skylight on them', of: (r) => r.dSurr },
   { id: 'sky', label: 'Cold sky', title: 'Heat lost to the sky seen, colder than the air, day and night', of: (r) => r.dSky },
 ];
 
@@ -6161,7 +6360,7 @@ function mrtChartHtml(r) {
 function showMrtHelp() {
   Dialog.open({ title: 'Radiant temperature', html: true, width: 420, body: `<p>The <b>mean radiant temperature</b> is the temperature of the surroundings as the body feels them through radiation: sun, sky, ground and walls. With the air temperature, humidity and wind it makes up the UTCI in the Thermal comfort widget, at the same place, date and time.</p>
     <p>It starts from the air temperature, and each bar shows how much one part adds (warmer, to the right) or takes away (cooler, to the left), in °C:</p>
-    <p><b>Sun on you</b>: the direct sun on the person, in sunlight only. <b>Skylight</b>: the diffuse light from the sky that can be seen. These two are SolarCal (ASHRAE 55, Appendix C), for the person's posture. <b>Reflected light</b>: sun and skylight reflected onto the person by the ground and walls seen. <b>Warm surfaces</b>: the warmth of the ground and walls seen that are in sun, warmer than the air. <b>Cold sky</b>: heat lost to the sky, which is colder than the air, most of all when it is clear.</p>
+    <p><b>Sun on you</b>: the direct sun on the person, in sunlight only. <b>Skylight</b>: the diffuse light from the sky that can be seen. These two are SolarCal (ASHRAE 55, Appendix C), for the person's posture. <b>Reflected light</b>: sun and skylight reflected onto the person by the ground and walls seen, by what they are made of. <b>Warm surfaces</b>: the warmth of the ground and walls seen, warmer than the air by the sun and skylight on them. <b>Cold sky</b>: heat lost to the sky, which is colder than the air, most of all when it is clear (and as bare metal mirrors it).</p>
     <p><b>Altogether</b> is their sum: the mean radiant temperature less the air temperature. The skylight and the cold sky count only the sky that can be seen, as worked out in the Sky view widget, and the last two only the surfaces seen, and which of them are in sun. See the Thermal comfort widget's ? for more on each part.</p>` });
 }
 
@@ -6207,8 +6406,6 @@ function checkSkyView() {
   }).finally(() => { skyViewBusy = false; });
 }
 
-// The share of the sky the person sees, for the radiant temperature: the whole sky without a model.
-const skySeen = () => (model && skyView ? skyView.sky : 1);
 // What the surroundings worked out from a sky view depend on: it, the sun, and the model's materials.
 const surroundingsKey = (V) => [V.key, sunKey().map((v) => v.toFixed(4)), modelKey('appearance')].join('|');
 
@@ -6231,7 +6428,7 @@ function checkSurroundings() {
     // Kept even if the camera has moved on meanwhile (as it does all the time while walking): it is
     // a moment old, and the next one starts at once.
     if (model !== m || (up && !l)) return;
-    const r = { key, view: surroundingsView(V.data, SKY_N, V.pts, sun, l) };
+    const r = { key, view: surroundingsView(V.data, SKY_N, V.pts, sun, l, surfaceTable, ENERGY_MATERIALS.length) };
     if (who !== subject.id) { resultsOf(who).surroundings = r; return; }
     surroundings = r;
     syncComfortPanel();
@@ -6269,7 +6466,7 @@ function surroundingsOf(V) {
   const m = model, sun = sunKey(), up = sun[2] > -1, key = surroundingsKey(V);
   V.pts ??= surroundingPoints(V.data, SKY_N, V.eye);
   const lit = up ? renderer.surroundingsLit(V.pts, sun, 0.1 / (METRES_PER_UNIT[m.units] || 1)) : Promise.resolve(null);
-  return lit.then((l) => (model !== m || (up && !l) ? null : { key, view: surroundingsView(V.data, SKY_N, V.pts, sun, l) }));
+  return lit.then((l) => (model !== m || (up && !l) ? null : { key, view: surroundingsView(V.data, SKY_N, V.pts, sun, l, surfaceTable, ENERGY_MATERIALS.length) }));
 }
 async function colourPeopleOnce() {
   const e = site.epw, seen = new Set();
@@ -6300,7 +6497,7 @@ async function colourPeopleOnce() {
 }
 
 // The view of the surroundings for the radiant temperature: measured, or open ground in the sun.
-const surroundingsNow = (pos) => (model && surroundings ? surroundings.view : openGroundView(pos ? pos.altitude : 0));
+const surroundingsNow = (pos) => (model && surroundings ? surroundings.view : openGroundView(pos ? pos.altitude : 0, surfaceResponseOf(energyMaterial(ENERGY_DEFAULT))));
 
 function toggleSkyViewPanel() {
   const V = state.skyView;
@@ -7248,7 +7445,7 @@ function bindUi() {
   bindPersonPanel();
   bindHover();
   window.addEventListener('keydown', onKey);
-  const setShift = (on) => { if (shiftDown !== on) { shiftDown = on; syncWalkPanel(); } };
+  const setShift = (on) => { if (shiftDown !== on) { shiftDown = on; syncWalkPanel(); if (measureTool.state.picking) redraw(); } };
   window.addEventListener('keydown', (e) => { if (e.key === 'Shift') setShift(true); });
   window.addEventListener('keyup', (e) => { if (e.key === 'Shift') setShift(false); walker.key(e, false); driver.key(e, false); });
   window.addEventListener('blur', () => { setShift(false); walker.blur(); driver.blur(); });
