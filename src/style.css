@@ -509,9 +509,12 @@ body.walking .walk-frame { display: block; }
 .dev-label[hidden] { display: none; }
 /* Developer diagnostics over the model, under the top-left bar. */
 .diag { position: absolute; top: 64px; left: 12px; padding: 6px 9px; border-radius: 8px; background: rgba(10, 12, 16, 0.72); color: #d6dbe2;
-  font: 11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; pointer-events: none; user-select: none; white-space: nowrap; z-index: 5; }
+  font: 11px/1.5 ui-monospace, SFMono-Regular, Consolas, monospace; pointer-events: none; user-select: none; z-index: 5;
+  box-sizing: border-box; max-width: calc(100% - 24px); }
+/* A row too long for a narrow window wraps, its further lines under its value. */
+.diag div { padding-left: 56px; text-indent: -56px; overflow-wrap: anywhere; }
 .diag[hidden] { display: none; }
-.diag b { display: inline-block; width: 56px; color: #8a929c; font-weight: normal; }
+.diag b { display: inline-block; width: 56px; text-indent: 0; color: #8a929c; font-weight: normal; }
 .drop-card p { margin: 4px 0; color: #5e6672; }
 .drop-card .link { color: #2563eb; }
 .drop-card .fine { font-size: 12px; margin-top: 14px; }

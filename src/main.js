@@ -4836,7 +4836,7 @@ function showDiag() {
   ];
   // The last frame's main view (shadows and ambient occlusion draw more), and the magic trees in low detail.
   const cells = renderer.hasLow ? [...renderer.cellTall.keys()].filter((i) => renderer.cellTall[i] > 0) : [];
-  rows.splice(4, 0, ['drawn', `${n(st.drawn || 0)} triangles${cells.length ? ` · trees simplified in ${n(cells.filter((i) => renderer.cellLow[i]).length)} of ${n(cells.length)} grid cells` : ''}`]);
+  rows.splice(4, 0, ['drawn', `${n(st.drawn || 0)} triangles${cells.length ? ` · ${Math.floor((100 * cells.filter((i) => renderer.cellLow[i]).length) / cells.length)}% of tree cells simple` : ''}`]);
   if (info) rows.push(['adapter', [info.vendor, info.architecture, info.description].filter(Boolean).join(' · ') || 'unknown']);
   el.innerHTML = rows.map(([k, v]) => `<div><b>${k}</b>${v}</div>`).join('');
   diagReset();

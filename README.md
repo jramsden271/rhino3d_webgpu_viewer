@@ -239,7 +239,7 @@ cells (up to 32 across), and all the trees in a cell change together once the ta
 choose for themselves, by how many of their texels a tree covers (`pickDetail` and `shadowDetail` in
 `src/renderer.js`). Only the picture changes: picking, sun exposure, thermal comfort and the ground
 lookup always use the full trees. The developer diagnostics show how many triangles the view draws and
-how many cells have simplified trees.
+what share of the cells with trees have simplified ones.
 
 The Layers, Blocks, Date and Time widgets close with their × button or from the toolbar. The first
 two can be open together, sharing the height the other panels leave. Drag the left edge of any of
