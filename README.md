@@ -723,15 +723,16 @@ spacing and seconds) under Analyse.
 - Under the results: the area analysed, and how much of it is in sun and shaded on average over
   the period (in m² and %, weighted by area).
 - **Show** (on Results) picks what the colours show. Time in sun always; with a weather file,
-  also irradiance (W/m², the mean over the times tested, night included: all, direct or diffuse)
+  also irradiance (W/m², the mean over the times tested, night included: all, direct, diffuse or
+  reflected)
   and irradiation (kWh/m², the total over the period; needs a time span longer than one time).
   Without a weather file the irradiance views are greyed out. Switching views needs no new run.
   Under the irradiance views: the area, the mean over it (weighted by area) and the highest value.
   Their scale (magma) runs from 0 to a round number above the highest total, shared by all,
-  direct and diffuse so they compare.
+  direct, diffuse and reflected so they compare.
 - **Under the cursor**: holding the mouse over the surfaces analysed shows a card with every value
   the last run worked out at the nearest point (time in sun, and with irradiance all, direct,
-  diffuse and irradiation), the one Show picks in bold with its colour. The card is shared with the
+  diffuse, reflected and irradiation), the one Show picks in bold with its colour. The card is shared with the
   other results under the cursor (Wind (CFD-lite), CFD maps), one section each. It shows walking and
   driving too, and stays out of the way while the view is dragged or something is being picked.
 - **Sky** and **Sky dome** (on Analyse) set how irradiance is worked out. Sky: Perez
@@ -759,7 +760,15 @@ With the sun down (twilight), or with Even chosen, the diffuse is spread evenly.
 scaled so that a level surface with the whole sky in view gets all of it. A second run then draws the depth map from each patch (as for the sun) and
 adds to each point the patch's direct and diffuse radiation times how much of the patch it sees
 and the cosine of the angle to it. So a long period costs no more than a short one for this part.
-Not yet modelled: light reflected from the ground and other surfaces.
+
+Light reflected from the ground is added to that: **Ground reflects** (on Analyse, 0.2 to start with, or
+None) is the share of the global horizontal radiation (the direct, by the sun's height, and the
+diffuse) that the ground sends back, evenly in all directions. A surface gets that times (1 - nz) / 2,
+nz being how far its normal points up: nothing on level ground or a flat roof, half on a wall and all
+of it facing straight down. This is the ground hemisphere Ladybug uses, except that nothing blocks it,
+since the model's own ground would. So it takes no account of shade on the ground or of buildings in
+the way, and reads high under canopies, in narrow streets and indoors. It needs no new run.
+Not yet modelled: light reflected from other surfaces, and sun mirrored in glass.
 
 ## Wind (CFD-lite)
 

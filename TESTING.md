@@ -39,3 +39,21 @@ Long rows wrap instead of running off the side, and the "drawn" row is shorter.
 
 - [ ] Desktop width: the panel still sits on one line per row, clear of the top bar.
 - [ ] With Layers or another panel open, it doesn't get in the way.
+
+### Sun exposure: light reflected from the ground (#23, first part)
+
+Irradiance now includes light reflected from the ground: **Ground reflects** on Analyse (0.2 to start
+with), and **Reflected irradiance** under Show on Results. Irradiance and irradiation totals on walls
+and undersides are therefore higher than before; level surfaces are the same. Set it to None for the
+old totals. Still to do in #23: light from other surfaces, and sun mirrored in glass.
+
+Checked so far: the Node tests, and the demo model in a browser with made-up clear-sky weather (level
+surfaces got none, walls half, undersides all of the ground's light).
+
+- [ ] With a real weather file: the same wall and roof in Ladybug, ground reflectance 0.2 and no ground
+      in the model, all year. Compare the irradiation.
+- [ ] A façade in the open against one in a narrow street. This part takes no account of shade on the
+      ground, so is it too high in the street, or under a canopy (**Flip sides**), to be useful?
+- [ ] Change **Ground reflects** with results showing: they change at once, with no new run.
+- [ ] The readout under the cursor lists the reflected light, and the rows add up.
+- [ ] Time in sun is unchanged.

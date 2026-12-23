@@ -199,6 +199,14 @@ console.log('exposure: all checks passed');
   assert.ok(near(sky.dhi, 100 * times.length, 1e-9));
   const level = patches.reduce((a, p, i) => a + sky.diffuse[i] * Math.sin((p.alt * Math.PI) / 180), 0);
   assert.ok(near(level, sky.dhi, 1e-6), 'a level surface open to the sky gets all the diffuse');
+  // Reflected from the ground: none facing up, half on a wall, all facing down, of a share of the
+  // global horizontal, which is the diffuse and the direct by the sun's height.
+  const { groundReflected } = require('../src/exposure.js');
+  const beam = exposureSunDirs(times, london).reduce((a, d) => a + 500 * d[2], 0);
+  assert.ok(near(sky.ghi, sky.dhi + beam, 1e-6), 'global horizontal');
+  const h = Math.SQRT1_2, back = groundReflected(Float32Array.from([0, 0, 1, 1, 0, 0, 0, 0, -1, h, 0, -h]), 1000, 0.2);
+  [0, 100, 200, 100 * (1 + h)].forEach((v, i) => assert.ok(near(back[i], v, 1e-3), `reflected onto surface ${i}: ${back[i]}`));
+  assert.ok(groundReflected(Float32Array.from([0, 0, -1]), 1000, 0)[0] === 0, 'none');
   // Reinhart's finer dome: 577 patches, still the whole hemisphere.
   const fine = skyPatches(90, 'reinhart');
   assert.strictEqual(fine.length, 577);

@@ -103,6 +103,17 @@ export const EXPOSURE_SKIES = [
   { id: 'even', label: 'Even' },
 ];
 
+// Light reflected from the ground, for irradiance: the shares of the global horizontal radiation that
+// the ground sends back (0: none counted). 0.2 is the usual assumption, as in Ladybug.
+export const EXPOSURE_GROUNDS = [
+  { id: 0, label: 'None' },
+  { id: 0.1, label: '0.1 (asphalt)' },
+  { id: 0.2, label: '0.2 (typical)' },
+  { id: 0.3, label: '0.3 (concrete)' },
+  { id: 0.5, label: '0.5 (very pale)' },
+  { id: 0.8, label: '0.8 (fresh snow)' },
+];
+
 // The patches of a sky dome (EXPOSURE_DOMES id). Each: { dir (model space, towards it), alt, az
 // (degrees, of its centre), omega (its solid angle, steradians) }.
 const TREGENZA = [30, 30, 24, 24, 18, 12, 6];
@@ -164,17 +175,18 @@ export function perezSky(patches, s, z, dni, dhi, doy, out = new Float64Array(pa
 // sky's (diffuse horizontal radiation) spread over the dome by sky (EXPOSURE_SKIES id: Perez's
 // all-weather sky, or even), so that a level surface with the whole sky in view gets all of it.
 // weatherAt(doy, hour): the weather file's { directNormal, diffuseHorizontal } then, or null.
-// Also the summed diffuse horizontal.
+// Also the summed diffuse horizontal (dhi), and global horizontal (ghi: with the direct on a level
+// surface, by the sun's own height rather than its patch's).
 export function exposureSkyMatrix(times, weatherAt, loc, patches, sky = 'even') {
   const n = patches.length, direct = new Float64Array(n), diffuse = new Float64Array(n), rad = Math.PI / 180;
   const level = patches.map((p) => p.omega * Math.sin(p.alt * rad)), levelSum = level.reduce((a, v) => a + v, 0);
   const lum = new Float64Array(n);
-  let dhi = 0, even = 0;
+  let dhi = 0, ghi = 0, even = 0;
   for (const { doy, hour } of times) {
     const w = weatherAt(doy, hour);
     if (!w) continue;
     const h = Math.max(0, w.diffuseHorizontal || 0), dni = Math.max(0, w.directNormal || 0);
-    dhi += h;
+    dhi += h; ghi += h;
     const p = h || dni ? solarPosition({ ...loc, doy, hour }) : null;
     const s = p && p.altitude > 0 ? sunVector(p.azimuth, p.altitude, loc.north) : null;
     if (s && dni) {
@@ -184,6 +196,7 @@ export function exposureSkyMatrix(times, weatherAt, loc, patches, sky = 'even') 
         if (c > near) { near = c; best = i; }
       }
       direct[best] += dni;
+      ghi += dni * Math.sin(p.altitude * rad);
     }
     // Perez needs the sun up; with it down (twilight), the sky is taken as even.
     if (!h || sky !== 'perez' || !s) { even += h; continue; }
@@ -194,7 +207,18 @@ export function exposureSkyMatrix(times, weatherAt, loc, patches, sky = 'even') 
     for (let i = 0; i < n; i++) diffuse[i] += (h * lum[i] * patches[i].omega) / norm;
   }
   for (let i = 0; i < n; i++) diffuse[i] += (even * patches[i].omega) / levelSum;
-  return { direct, diffuse, dhi };
+  return { direct, diffuse, dhi, ghi };
+}
+
+// The light the ground reflects onto each point, from the points' unit normals (x, y, z in turn): the
+// horizontal ground all round is taken to be in the open, lit by ghi (global horizontal radiation), and to send
+// back the share reflectance of it evenly in all directions. A surface sees it over (1 - nz) / 2 of
+// its view: none facing up, half for a wall, all facing down. As Ladybug's ground hemisphere, but
+// nothing blocks it: the model's own ground would, and it is the ground meant.
+export function groundReflected(nrm, ghi, reflectance) {
+  const out = new Float32Array(nrm.length / 3), full = ghi * reflectance;
+  for (let i = 0; i < out.length; i++) out[i] = (full * (1 - Math.max(-1, Math.min(1, nrm[i * 3 + 2])))) / 2;
+  return out;
 }
 
 // Finding the point of a surface (from exposureSurface) nearest a place, for the readout under the

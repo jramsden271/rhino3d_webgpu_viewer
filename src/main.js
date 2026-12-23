@@ -16,7 +16,7 @@ import { SOLARCAL_POSTURES, UTCI_CATEGORIES, UTCI_WIND_MIN, openGroundView, skyL
 import { ColourScales } from './colourscales.js';
 import { RESULT_PARSERS, cfdMapFind, cfdMapValueAt, cfdMapValues, cfdMapVertices, parseResultsFile, resultParsersFor, streamlineVertices } from './results.js';
 import { Meshes } from './mesh.js';
-import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureMeshes, exposurePointEstimate, exposurePointIndex, exposureAreaStats, exposureSkyMatrix, perezSky, skyPatches, EXPOSURE_DOMES, EXPOSURE_SKIES, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
+import { EXPOSURE_AUTO_SPACINGS, EXPOSURE_DATE_SPANS, EXPOSURE_LIFT, EXPOSURE_RADII, EXPOSURE_SPACINGS, EXPOSURE_STEPS, EXPOSURE_TEXEL, EXPOSURE_TIME_SPANS, exposureDays, exposureHours, exposureMeshes, exposurePointEstimate, exposurePointIndex, exposureAreaStats, exposureSkyMatrix, perezSky, skyPatches, EXPOSURE_DOMES, EXPOSURE_GROUNDS, EXPOSURE_SKIES, groundReflected, exposureSummary, exposureSunDirs, exposureSurface, exposureTimes } from './exposure.js';
 import { Camera, movementRules } from './camera.js';
 import { ChoiceList, ToolbarMenu } from './toolmenu.js';
 import { RowSelection } from './listselect.js';
@@ -3870,6 +3870,8 @@ const expo = {
   view: 'time', res: null, shownView: null,
   // For irradiance: the sky's brightness over the dome (EXPOSURE_SKIES), and its patches (EXPOSURE_DOMES).
   sky: 'perez', dome: 'tregenza',
+  // The share of the light on the ground that it reflects (EXPOSURE_GROUNDS). Not part of a run: a change shows at once.
+  ground: 0.2,
   // To start with: results on, one time (the Time widget's), and Medium spacing.
   panel: false, on: true, flip: false, upOnly: false, summary: null, dateSpan: 'day', timeSpan: 'now', step: 10, spacing: 'medium', auto: true, picking: '',
   // Working state: the surface tested (for surfaceKey), the run going on (runKey, token), the
@@ -3916,6 +3918,7 @@ const EXPOSURE_VIEWS = [
   { id: 'total', label: 'Irradiance (W/m²)', irr: true },
   { id: 'direct', label: 'Direct irradiance (W/m²)', irr: true },
   { id: 'diffuse', label: 'Diffuse irradiance (W/m²)', irr: true },
+  { id: 'reflected', label: 'Reflected irradiance (W/m²)', irr: true },
   { id: 'irradiation', label: 'Irradiation (kWh/m²)', irr: true, span: true },
 ];
 // The view shown: the one chosen, unless it needs what is missing (then the nearest that works).
@@ -3978,7 +3981,7 @@ async function runExposure() {
   if (!lit) return;
   const values = new Float32Array(lit.length), all = EXPOSURE_FULL * dirs.length;
   for (let i = 0; i < lit.length; i++) values[i] = (lit[i] * 100) / all;
-  let direct = null, diffuse = null;
+  let direct = null, diffuse = null, ghi = 0;
   if (k.irr) {
     const epw = site.epw, sky = exposureSkyMatrix(times, (doy, hour) => epw.atDayOfYear(doy, hour), loc, patches, expo.sky);
     const keep = patches.map((_, i) => i).filter((i) => sky.direct[i] > 0 || sky.diffuse[i] > 0);
@@ -3986,12 +3989,13 @@ async function runExposure() {
       progress: (f) => { expo.progress = share + f * (1 - share); syncExposureProgress(); } }) : { acc: new Float32Array(lit.length * 2) };
     if (!got) return;
     // Means over the times tested, in W/m².
+    ghi = sky.ghi / times.length;
     direct = new Float32Array(lit.length);
     diffuse = new Float32Array(lit.length);
     for (let i = 0; i < lit.length; i++) { direct[i] = got.acc[2 * i] / times.length; diffuse[i] = got.acc[2 * i + 1] / times.length; }
   }
   const { days, hours } = exposurePeriod();
-  expo.res = { pct: values, direct, diffuse, periodHours: days.length * (Math.max(...hours) - Math.min(...hours)) };
+  expo.res = { pct: values, direct, diffuse, ghi, reflected: direct && groundReflected(surface.nrm, ghi, expo.ground), periodHours: days.length * (Math.max(...hours) - Math.min(...hours)) };
   showExposureView();
   expo.shown = true;
   expo.fresh = expo.tab !== 'results';
@@ -4001,7 +4005,7 @@ async function runExposure() {
 }
 
 // Draw the view chosen from the last run's values, and its summary. Irradiance views share one scale
-// (up to a round number above the highest total), so that direct and diffuse compare with it.
+// (up to a round number above the highest total), so that direct, diffuse and reflected compare with it.
 function showExposureView() {
   const r = expo.res;
   if (!r) return;
@@ -4014,9 +4018,9 @@ function showExposureView() {
     const k = id === 'irradiation' ? r.periodHours / 1000 : 1, n = r.pct.length, values = new Float32Array(n);
     let top = 0;
     for (let i = 0; i < n; i++) {
-      const total = (r.direct[i] + r.diffuse[i]) * k;
+      const total = (r.direct[i] + r.diffuse[i] + r.reflected[i]) * k;
       if (total > top) top = total;
-      values[i] = (id === 'direct' ? r.direct[i] : id === 'diffuse' ? r.diffuse[i] : r.direct[i] + r.diffuse[i]) * k;
+      values[i] = id === 'direct' || id === 'diffuse' || id === 'reflected' ? r[id][i] : total;
     }
     const metric = id === 'irradiation' ? 'irradiation' : 'irradiance', scale = ColourScales.magmaTo(ColourScales.roundUp(top), metric);
     const st = exposureAreaStats(expo.surface, values);
@@ -4038,6 +4042,16 @@ function setExposureView(view) {
   checkExposure();
 }
 
+// The ground's reflectance: worked out again from the last run's values, which don't depend on it.
+function setExposureGround(ground) {
+  expo.ground = ground;
+  if (expo.res?.direct) {
+    expo.res.reflected = groundReflected(expo.surface.nrm, expo.res.ghi, ground);
+    showExposureView();
+  }
+  syncExposurePanel();
+}
+
 // Sun exposure's part of the readout under the cursor (see bindHover): every value the last run
 // worked out at the results point nearest the surface there, the one shown in bold with its colour.
 // Only on the objects analysed. The points are indexed once for each surface tested.
@@ -4053,10 +4067,11 @@ function readExposureAt(h) {
     swatch: sv?.id === id ? ColourScales.css(sv.scale, sv.values[v]) : null });
   row('time', `${Math.round(Math.min(100, r.pct[v]))} %`);
   if (r.direct) {
-    const total = r.direct[v] + r.diffuse[v];
+    const total = r.direct[v] + r.diffuse[v] + r.reflected[v];
     row('total', `${fmt(total)} W/m²`);
     row('direct', `${fmt(r.direct[v])} W/m²`);
     row('diffuse', `${fmt(r.diffuse[v])} W/m²`);
+    row('reflected', `${fmt(r.reflected[v])} W/m²`);
     if (expo.timeSpan !== 'now') row('irradiation', `${fmt((total * r.periodHours) / 1000)} kWh/m²`);
   }
   return { title: 'Sun exposure', rows, foot: r.direct ? 'Irradiance: the mean over the times tested' : null };
@@ -4289,6 +4304,7 @@ function syncExposurePanel() {
   $('exposureSpacing').value = String(expo.spacing);
   $('exposureSky').value = expo.sky;
   $('exposureDome').value = expo.dome;
+  $('exposureGround').value = String(expo.ground);
   $('exposureRadius').value = String(expo.radius);
   $('exposureAuto').checked = expo.auto;
   const going = expo.progress != null, ready = located && exposureChosen() && expo.on;
@@ -4406,7 +4422,7 @@ function showExposureHelp() {
     <p>The widget has three tabs. <b>Select</b>: the surfaces to analyse. <b>Analyse</b>: the period, and how finely to test it. <b>Results</b>: the areas in sun and shade, and the colours. A dot on Results shows new results there.</p>
     <p><b>Select:</b> tick one or more layers, and add objects one by one: press a picker (the pencil by Layers or Objects) and click objects on the model to add them or their layers, or take them out again; Esc or the button again stops. <b>Add the selection</b> adds the objects selected in the model. All the objects on the layers ticked are analysed, with the objects added. Each object is tested on the side facing most nearly up; <b>Flip sides</b> tests the other side instead. <b>Ground/roof only</b> keeps just the parts facing within 45° of straight up, leaving out walls and the like.</p>
     <p><b>Results</b> shows the time in sun: under it, the area analysed, and how much of it is in sun and shaded on average over the period.</p>
-    <p>With a weather file, <b>Show</b> also offers irradiance: the sun’s and sky’s radiation reaching the surfaces, in W/m² on average over the times tested (night included), in all, direct (the sun) or diffuse (the sky); and <b>Irradiation</b>, the total over the period in kWh/m² (for a time span longer than one time). These come from a sky dome: the radiation from each of 145 patches of the sky, summed over the period from the weather file (each time’s sun in the patch it is in, the diffuse spread evenly over the sky), then each point’s view of every patch, blocked or not, weighted by the angle it meets the surface at. Light reflected from the ground and other surfaces is not counted. The irradiance views share a scale, from 0 to a round number above the highest total.</p>
+    <p>With a weather file, <b>Show</b> also offers irradiance: the sun’s and sky’s radiation reaching the surfaces, in W/m² on average over the times tested (night included), in all, direct (the sun), diffuse (the sky) or reflected (from the ground); and <b>Irradiation</b>, the total over the period in kWh/m² (for a time span longer than one time). These come from a sky dome: the radiation from each of 145 patches of the sky, summed over the period from the weather file (each time’s sun in the patch it is in, the diffuse spread over the sky as <b>Sky</b> on Analyse says), then each point’s view of every patch, blocked or not, weighted by the angle it meets the surface at. The ground is taken to reflect a share of the light on open ground, <b>Ground reflects</b> on Analyse, evenly in all directions: walls get half of it and surfaces facing down all of it. Shade on the ground and buildings in the way are not taken into account, so this part reads high under canopies, in narrow streets and indoors. Light reflected from other surfaces is not counted. The irradiance views share a scale, from 0 to a round number above the highest total.</p>
     <p><b>Date span</b> and <b>Time span</b> are periods round the date and time in the Date and Time widgets, shown beside each, both ends included: 1 week is three days either side, 1 hour half an hour either side. Every day in the dates is tested at the times, every <b>Interval</b>. Change the Date widget and the results follow it.</p>
     <p><b>Within</b> limits the surfaces to those within a distance (in plan) of a point on the model, so part of a big area, such as the ground of a whole masterplan, can be tested at a fine spacing. Its target button picks the point (with Anywhere chosen, that sets it to 25 m); until then, it is where the first object was picked.</p>
     <p><b>Grid spacing</b> is the most distance between the points tested on the surfaces: closer gives a finer result and takes longer. The colours blend between the points. <b>Coarse</b>, <b>Medium</b> and <b>Fine</b> work out a spacing from the area tested, for about 10,000, 100,000 or 1,000,000 points; the spacing used is shown when the results are ready. Surfaces already more detailed than the spacing keep their own points, so the count can come out higher.</p>
@@ -4487,6 +4503,8 @@ function bindExposurePanel() {
     + EXPOSURE_SPACINGS.map((m) => `<option value="${m}">${fmtMetres(m)}</option>`).join('');
   $('exposureSky').innerHTML = EXPOSURE_SKIES.map((s) => `<option value="${s.id}">${s.label}</option>`).join('');
   $('exposureDome').innerHTML = EXPOSURE_DOMES.map((d) => `<option value="${d.id}">${d.label}</option>`).join('');
+  $('exposureGround').innerHTML = EXPOSURE_GROUNDS.map((g) => `<option value="${g.id}">${g.label}</option>`).join('');
+  $('exposureGround').addEventListener('change', (e) => setExposureGround(+e.target.value));
   $('exposureSky').addEventListener('change', (e) => setExposure({ sky: e.target.value }));
   $('exposureDome').addEventListener('change', (e) => setExposure({ dome: e.target.value }));
   $('exposureStep').addEventListener('change', (e) => setExposure({ step: +e.target.value }));
