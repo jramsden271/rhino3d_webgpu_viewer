@@ -41,7 +41,7 @@ const userString = (x, key) => { try { return x.getUserString(key) || ''; } catc
 class Acc {
   constructor(kind, key, layers, color, mat, vc, cls, matSet, layer, refs) {
     Object.assign(this, { kind, key, layers, color, mat, vc, cls, matSet, layer, cLayer: refs.cLayer, cMatLayer: refs.cMatLayer, mLayer: refs.mLayer });
-    this.pieces = []; // what was added: { pos, oid, box, and for a mesh nrm, idx (from 0), col }
+    this.pieces = []; // what was added: { pos, oid, box, and for a mesh nrm, idx (from 0), col, low and tall (see emitMagic) }
     this.nv = 0; this.ni = 0;
   }
 }
@@ -67,45 +67,67 @@ class Batcher {
   // geometry is one run or a few: b.spans lists them ([first, count, object] in turn) and
   // b.rangeSpans where each range's runs start (with the end after the last), so the renderer can
   // leave hidden objects out of its draws.
+  //
+  // A batch with pieces that have low detail (magic trees) has a second list of triangles after the
+  // first in b.index (b.count is the first's length), over the same vertices: every piece again, in low
+  // detail if it has it. b.low = { ranges, spans, rangeSpans } describes it, cell by cell as above.
+  // batches.cellTall has the height of the tallest such piece in each cell (0 for none).
   finish() {
     const all = this.done.concat([...this.open.values()]).filter((a) => a.nv > 0);
-    const cells = chunkCells(all);
+    const cells = chunkCells(all), cellTall = new Float32Array(cells.length / 6);
     const batches = all.map((a) => {
       const b = { kind: a.kind, layers: a.layers, layer: a.layer, color: a.color, mat: a.mat, vc: a.vc, cls: a.cls, matSet: a.matSet,
         cLayer: a.cLayer, cMatLayer: a.cMatLayer, mLayer: a.mLayer, count: a.ni || a.nv };
-      const parts = a.pieces.sort((p, q) => p.cell - q.cell), ranges = [], spans = [], rangeSpans = [];
-      let first = 0, last = -1;
-      for (const p of parts) {
-        const n = a.ni ? p.idx.length : p.pos.length / 3;
-        if (p.cell === last) ranges[ranges.length - 2] += n;
-        else { rangeSpans.push(spans.length / 3); ranges.push(first, n, p.cell); }
-        // A run of the same object, straight after the last in the same cell, joins it.
-        const oid = p.oid[0], k = spans.length;
-        if (n && p.cell === last && k && spans[k - 1] === oid && spans[k - 3] + spans[k - 2] === first) spans[k - 2] += n;
-        else if (n) spans.push(first, n, oid);
-        first += n; last = p.cell;
+      const parts = a.pieces.sort((p, q) => p.cell - q.cell);
+      Object.assign(b, cellRanges(parts, (p) => (a.ni ? p.idx.length : p.pos.length / 3), 0));
+      const lowOf = (p) => p.low || p.idx, hasLow = a.kind === 'mesh' && parts.some((p) => p.low);
+      if (hasLow) {
+        b.low = cellRanges(parts, (p) => lowOf(p).length, a.ni);
+        for (const p of parts) if (p.low) cellTall[p.cell] = Math.max(cellTall[p.cell], p.tall);
       }
-      rangeSpans.push(spans.length / 3);
-      b.ranges = Uint32Array.from(ranges);
-      b.spans = Uint32Array.from(spans);
-      b.rangeSpans = Uint32Array.from(rangeSpans);
       b.position = concat(Float32Array, parts.map((p) => p.pos), a.nv * 3);
       b.objectId = concat(Uint32Array, parts.map((p) => p.oid), a.nv);
       if (a.kind === 'mesh') {
         b.normal = concat(Int16Array, parts.map((p) => p.nrm), a.nv * 4);
-        const index = (b.index = new Uint32Array(a.ni));
-        let o = 0, base = 0;
-        for (const { idx, pos } of parts) {
-          for (let i = 0; i < idx.length; i++) index[o + i] = idx[i] + base;
-          o += idx.length; base += pos.length / 3;
+        const lists = hasLow ? [(p) => p.idx, lowOf] : [(p) => p.idx];
+        const index = (b.index = new Uint32Array(a.ni + (hasLow ? parts.reduce((s, p) => s + lowOf(p).length, 0) : 0)));
+        let o = 0;
+        for (const list of lists) {
+          let base = 0;
+          for (const p of parts) {
+            const idx = list(p);
+            for (let i = 0; i < idx.length; i++) index[o + i] = idx[i] + base;
+            o += idx.length; base += p.pos.length / 3;
+          }
         }
         if (a.vc) b.vcolor = concat(Uint8Array, parts.map((p) => p.col), a.nv * 4);
       }
       return b;
     });
     batches.cells = cells;
+    batches.cellTall = cellTall;
     return batches;
   }
+}
+
+// Where each cell's part of a batch is, and each object's runs in it (see Batcher.finish). parts: the
+// batch's pieces in order of cell; size(piece): how many indices or vertices it takes; first: where
+// the first goes.
+function cellRanges(parts, size, first) {
+  const ranges = [], spans = [], rangeSpans = [];
+  let last = -1;
+  for (const p of parts) {
+    const n = size(p);
+    if (p.cell === last) ranges[ranges.length - 2] += n;
+    else { rangeSpans.push(spans.length / 3); ranges.push(first, n, p.cell); }
+    // A run of the same object, straight after the last in the same cell, joins it.
+    const oid = p.oid[0], k = spans.length;
+    if (n && p.cell === last && k && spans[k - 1] === oid && spans[k - 3] + spans[k - 2] === first) spans[k - 2] += n;
+    else if (n) spans.push(first, n, oid);
+    first += n; last = p.cell;
+  }
+  rangeSpans.push(spans.length / 3);
+  return { ranges: Uint32Array.from(ranges), spans: Uint32Array.from(spans), rangeSpans: Uint32Array.from(rangeSpans) };
 }
 
 // Sets each piece's cell, and returns the cells' boxes (6 floats each). A piece goes in the cell its
@@ -899,6 +921,7 @@ export function buildBatches(scene) {
     a.nv += n; a.ni += part.idx.length;
     stats.triangles += part.idx.length / 3;
     if (part.edges) emitLines('edge', part.edges, layerSet, look, xf, objId, cls, layer, part, box);
+    return piece;
   };
   // box: a mesh's edges lie on the mesh, so they take its box.
   const emitLines = (kind, segs, layerSet, look, xf, objId, cls = 0, layer = layerSet[0], holder = null, box = null) => {
@@ -917,6 +940,8 @@ export function buildBatches(scene) {
     a.nv += 1;
     stats.points++;
   };
+  // Its pieces carry low (triangles in low detail) and tall (the height of the whole tree, by which the
+  // renderer chooses between the two, so its foliage and trunk change together).
   const emitMagic = (block, idefId, xf, layerChain, depth, objId) => {
     const box = defBox(scene, idefId);
     if (!box) return;
@@ -933,7 +958,8 @@ export function buildBatches(scene) {
     for (const m of meshes) {
       const L = scene.magicLayers[m.layer], look = resolveLook(scene, { layer: L, cs: 0, oc: [0, 0, 0], ms: 0, mi: -1 }, null);
       layers[L].count++;
-      emitMesh(m, [...new Set([...layerChain, L])].sort((a, b) => a - b), look, place, special(look), seed, objId, L);
+      const piece = emitMesh(m, [...new Set([...layerChain, L])].sort((a, b) => a - b), look, place, special(look), seed, objId, L);
+      if (piece && m.low) Object.assign(piece, { low: m.low, tall: block.height * place[10] });
     }
   };
   const expanding = new Set(); // a damaged file could have a block contain itself

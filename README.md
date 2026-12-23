@@ -232,6 +232,15 @@ their own fixed turn. The
 leaves and trunks are on the **Magic blocks** layers, which appear in the Layers panel while in use.
 The tag then reads "magic", and the sub-element setting doesn't apply.
 
+Magic trees are drawn in **low detail** where they are small: about a fifth of the triangles for the
+deciduous tree and a quarter for the palm, over the same vertices. The model is split into a grid of
+cells (up to 32 across), and all the trees in a cell change together once the tallest would be under
+40 pixels high on screen, and back at 48, so a view near the limit doesn't flicker. Shadow maps
+choose for themselves, by how many of their texels a tree covers (`pickDetail` and `shadowDetail` in
+`src/renderer.js`). Only the picture changes: picking, sun exposure, thermal comfort and the ground
+lookup always use the full trees. The developer diagnostics show how many triangles the view draws and
+how many cells have simplified trees.
+
 The Layers, Blocks, Date and Time widgets close with their × button or from the toolbar. The first
 two can be open together, sharing the height the other panels leave. Drag the left edge of any of
 these panels to widen the column they share (double-click the edge for the default); the width is remembered.
@@ -1199,6 +1208,7 @@ of your own, and the last three also need `vendor/`. Behaviour in the browser is
 | `node tools/test-utci.js` | Checks the UTCI against reference values from ladybug-comfort, and SolarCal against jsthermalcomfort |
 | `node tools/test-epw.js <folder or .epw files>` | Checks weather file reading against real files |
 | `node tools/test-magic.js` | Checks where a magic block is placed |
+| `node tools/test-lowdetail.js` | Checks the low detail of magic trees, how the batches hold it, and when it is drawn |
 | `node tools/test-sun.js` | Checks the sun path diagram |
 | `node tools/test-exposure.js` | Checks the analysis meshes and sun exposure periods |
 | `node tools/test-person.js` | Checks the person figures: facing outwards, size, standing on the ground |

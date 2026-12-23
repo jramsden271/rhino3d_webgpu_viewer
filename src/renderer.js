@@ -1120,6 +1120,12 @@ const FRAME_SIZE = 1280;
 const SURFACE_PRIORITY = { 1: 0.5, 4: 1, 5: 0.5, 6: 0, 7: 2 }; // water, grass, road, paving, ground
 const BATCH_STRIDE = 256;
 export const MSAA = 4;
+// Magic trees (geometry with low detail, see Batcher.finish in extract.js) are drawn in low detail in
+// a cell once its tallest is shorter than this on screen, in CSS pixels, and in full again once it is
+// LOW_DETAIL_BACK times that, so that a view near the limit does not flicker between the two.
+const LOW_DETAIL_PX = 40, LOW_DETAIL_BACK = 1.2;
+// In a shadow map, once shorter than this many of its texels.
+const LOW_DETAIL_TEXELS = 64;
 const DEPTH = 'depth32float';
 
 // Fit CASCADES orthographic shadow frusta to slices of the camera's view.
@@ -1466,10 +1472,9 @@ export class Renderer {
     const f = this.objectFlags, MAX_RUNS = 8;
     let any = false;
     if (f) for (let i = 0; i < f.length; i++) if (f[i] & 1) { any = true; break; }
-    for (const b of this.batches) {
-      b.drawRanges = b.ranges;
-      if (!any || !b.spans) continue;
-      const r = b.ranges, s = b.spans, rs = b.rangeSpans, out = [], runs = [];
+    const less = ({ ranges: r, spans: s, rangeSpans: rs }) => {
+      if (!any || !s) return r;
+      const out = [], runs = [];
       let changed = false;
       for (let k = 0; k * 3 < r.length; k++) {
         runs.length = 0;
@@ -1486,14 +1491,18 @@ export class Renderer {
         changed = true;
         for (let m = 0; m < runs.length; m += 2) out.push(runs[m], runs[m + 1], cell);
       }
-      if (changed) b.drawRanges = Uint32Array.from(out);
+      return changed ? Uint32Array.from(out) : r;
+    };
+    for (const b of this.batches) {
+      b.drawRanges = less(b);
+      if (b.low) b.drawLow = less(b.low);
     }
   }
 
   // Normal/depth prepass, SSAO, then blur into aoTex (read by the main pass). Like the sun's
   // shadow maps, skipped when the view, the window size and the geometry are as last time.
   renderAO(enc, s, geom) {
-    const key = `${geom}|${Array.prototype.join.call(s.viewProj)}|${this.width}x${this.height}|${s.mode}|${s.aoMaxRadius}`;
+    const key = `${geom}|${this.detailVersion}|${Array.prototype.join.call(s.viewProj)}|${this.width}x${this.height}|${s.mode}|${s.aoMaxRadius}`;
     if (this.aoKey === key) return;
     this.aoKey = key;
     const c = s.cam, a = new Float32Array(128);
@@ -1517,7 +1526,7 @@ export class Renderer {
       pass.setBindGroup(1, this.batchBG, [b.offset]);
       pass.setVertexBuffer(0, b.gpu.pos); pass.setVertexBuffer(1, b.gpu.nrm); pass.setVertexBuffer(2, b.gpu.oid);
       pass.setIndexBuffer(b.gpu.idx, 'uint32');
-      this.drawCells(pass, b);
+      this.drawCells(pass, b, this.cellLow);
     }
     for (const A of this.posedActors()) {
       pass.setBindGroup(1, A.bg, [0]);
@@ -1561,17 +1570,62 @@ export class Renderer {
     return false;
   }
 
-  // Draws what the last cull() left of a batch, as few draws as neighbouring cells allow.
-  drawCells(pass, b) {
-    const r = b.drawRanges, vis = this.cellVis, indexed = b.kind === 'mesh';
-    let first = 0, n = 0;
+  // Which cells' trees the view draws in low detail (this.cellLow): those small on screen. The cell's
+  // nearest point counts, so a tree is never smaller on screen than was allowed for.
+  pickDetail(s) {
+    const tall = this.cellTall, low = this.cellLow, box = this.cells, c = s.cam;
+    if (!this.hasLow || !c) return;
+    // Pixels a unit tall covers, at a distance of one unit (perspective) or anywhere (orthographic).
+    const px = this.height / (s.dpr || 1) / (2 * (c.ortho ? c.halfHeight : Math.tan(c.fov / 2))), e = c.eye;
+    let changed = false;
+    for (let i = 0, b = 0; i < tall.length; i++, b += 6) {
+      if (!tall[i]) continue;
+      let d = 1;
+      if (!c.ortho) {
+        d = 0;
+        for (let k = 0; k < 3; k++) { const v = Math.max(box[b + k] - e[k], e[k] - box[b + 3 + k], 0); d += v * v; }
+        d = Math.sqrt(d);
+      }
+      const v = tall[i] * px < d * LOW_DETAIL_PX * (low[i] ? LOW_DETAIL_BACK : 1) ? 1 : 0;
+      if (v !== low[i]) { low[i] = v; changed = true; }
+    }
+    if (changed) this.detailVersion++;
+  }
+
+  // The same for a sun shadow map whose texels are this wide (this.shadowLow): the trees small in it,
+  // and those the view has in low detail, since a full tree's shadow would fall on a simpler one
+  // inside it. Returns a number that changes with the choice, for the shadow maps' keys.
+  shadowDetail(texel) {
+    const tall = this.cellTall, low = this.cellLow, out = this.shadowLow;
+    let h = 0;
+    if (this.hasLow) for (let i = 0; i < tall.length; i++) {
+      out[i] = tall[i] && (low[i] || tall[i] < texel * LOW_DETAIL_TEXELS) ? 1 : 0;
+      h = (Math.imul(h, 31) + out[i]) | 0;
+    }
+    return h;
+  }
+
+  // Draws what the last cull() left of a batch, as few draws as neighbouring cells allow. low: which
+  // cells to draw in low detail, where the batch has it (one entry a cell); by default all is drawn in
+  // full, as everything measured from the model must be. Returns how many indices or vertices it drew.
+  drawCells(pass, b, low = null) {
+    if (!low || !b.low) return this.drawRuns(pass, b, b.drawRanges);
+    return this.drawRuns(pass, b, b.drawRanges, low, 0) + this.drawRuns(pass, b, b.drawLow, low, 1);
+  }
+
+  // The runs of drawCells: those in ranges whose cells are visible and, with low, have that detail.
+  drawRuns(pass, b, r, low = null, detail = 0) {
+    const vis = this.cellVis, indexed = b.kind === 'mesh';
+    let first = 0, n = 0, total = 0;
     for (let i = 0; i < r.length; i += 3) {
-      if (!vis[r[i + 2]]) continue;
+      if (!vis[r[i + 2]] || (low && low[r[i + 2]] !== detail)) continue;
+      total += r[i + 1];
       if (n && first + n === r[i]) { n += r[i + 1]; continue; }
       if (n) { if (indexed) pass.drawIndexed(n, 1, first); else pass.draw(n, 1, first); }
       first = r[i]; n = r[i + 1];
     }
     if (n) { if (indexed) pass.drawIndexed(n, 1, first); else pass.draw(n, 1, first); }
+    return total;
   }
 
   // Objects drawn with the model that are not part of it, in slots: the car in Drive mode ('actor'),
@@ -1670,6 +1724,11 @@ export class Renderer {
     this.objectFlags = null; // until the viewer sends the new model's (see setObjectFlags)
     this.cells = batches.cells;
     this.cellVis = new Uint8Array(batches.cells.length / 6);
+    this.cellTall = batches.cellTall;
+    this.cellLow = new Uint8Array(this.cellTall.length);
+    this.shadowLow = new Uint8Array(this.cellTall.length);
+    this.hasLow = batches.some((b) => b.low);
+    this.detailVersion = 0;
     const dev = this.device, U = GPUBufferUsage;
     const stats = (this.stats = { triangles: 0, vertices: 0, bytes: 0 });
     const upload = (arr, usage) => {
@@ -1689,7 +1748,7 @@ export class Renderer {
       ub.set(b.mat || [1, 1, 1, 1], o + 4);
       const gpu = { pos: upload(b.position, U.VERTEX), oid: upload(b.objectId, U.VERTEX) };
       stats.vertices += b.position.length / 3;
-      if (b.kind === 'mesh') stats.triangles += b.index.length / 3;
+      if (b.kind === 'mesh') stats.triangles += b.count / 3;
       if (b.kind === 'mesh') {
         gpu.nrm = upload(b.normal, U.VERTEX);
         gpu.idx = upload(b.index, U.INDEX);
@@ -1697,7 +1756,7 @@ export class Renderer {
       }
       // Keep only metadata on the CPU side; the vertex data now lives on the GPU.
       const { position, normal, index, vcolor, objectId, ...meta } = b;
-      this.batches.push({ ...meta, drawRanges: b.ranges, gpu, offset: i * BATCH_STRIDE, visible: true });
+      this.batches.push({ ...meta, drawRanges: b.ranges, drawLow: b.low?.ranges, gpu, offset: i * BATCH_STRIDE, visible: true });
     });
     const mn = [Infinity, Infinity, Infinity], mx = [-Infinity, -Infinity, -Infinity];
     for (const b of this.batches) for (let k = 0; k < 3; k++) { mn[k] = Math.min(mn[k], b.min[k]); mx[k] = Math.max(mx[k], b.max[k]); }
@@ -1798,7 +1857,7 @@ export class Renderer {
   // time. The clouds can drift without any being redrawn, and walking usually redraws only the
   // nearest, since the matrices snap to whole texels and the far ones have large texels.
   renderShadows(enc, sh, geom) {
-    const keys = sh.mats.map((m) => `${geom}|${Array.prototype.join.call(m)}`), old = this.shadowKeys || [];
+    const keys = sh.mats.map((m, c) => `${geom}|${this.shadowDetail(sh.texel[c])}|${Array.prototype.join.call(m)}`), old = this.shadowKeys || [];
     if (keys.every((k, c) => k === old[c])) return;
     this.shadowKeys = keys;
     const data = new Float32Array(CASCADES * 64);
@@ -1807,6 +1866,7 @@ export class Renderer {
     for (let c = 0; c < CASCADES; c++) {
       if (keys[c] === old[c]) continue;
       this.cull(sh.mats[c]);
+      this.shadowDetail(sh.texel[c]);
       const pass = enc.beginRenderPass({ colorAttachments: [],
         depthStencilAttachment: { view: this.shadowLayers[c], depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' } });
       pass.setPipeline(this.shadowPipe);
@@ -1815,7 +1875,7 @@ export class Renderer {
         if (!b.visible || b.kind !== 'mesh' || !b.castsShadow || !this.seen(b)) continue;
         pass.setVertexBuffer(0, b.gpu.pos); pass.setVertexBuffer(1, b.gpu.oid);
         pass.setIndexBuffer(b.gpu.idx, 'uint32');
-        this.drawCells(pass, b);
+        this.drawCells(pass, b, this.shadowLow);
       }
       for (const A of this.posedActors()) {
         if (!A.shadows) continue;
@@ -1890,6 +1950,7 @@ export class Renderer {
       this.keptColor = this.device.createTexture({ size, format: this.format, sampleCount: MSAA, usage: U });
       this.keptDepth = this.device.createTexture({ size, format: DEPTH, sampleCount: MSAA, usage: U });
     }
+    this.pickDetail(s);
     // What is shown: the geometry version and which batches are visible.
     let geom = this.geomVersion;
     for (const b of this.batches) if (b.visible) geom = (geom * 31 + b.offset + 1) | 0;
@@ -1926,8 +1987,9 @@ export class Renderer {
       if (b.vc) pass.setVertexBuffer(2, b.gpu.col);
       pass.setVertexBuffer(b.vc ? 3 : 2, b.gpu.oid);
       pass.setIndexBuffer(b.gpu.idx, 'uint32');
-      this.drawCells(pass, b);
+      drawn += this.drawCells(pass, b, this.cellLow) / 3;
     };
+    let drawn = 0;
     for (const b of meshes) if (!transparentMode(b)) drawMesh(b);
     if (!s.xray && s.pictures !== false) this.drawPictures(pass);
     for (const A of actors) {
@@ -1976,6 +2038,7 @@ export class Renderer {
     }
     pass.end();
     this.keptValid = keep; // the kept scene is this frame's
+    this.stats.drawn = drawn; // triangles of the model in the main view, for the developer diagnostics
     if (keep) this.drawLinesOver(enc, s);
     this.device.queue.submit([enc.finish()]);
   }

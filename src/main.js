@@ -4834,6 +4834,9 @@ function showDiag() {
     ['model', `${n(st.triangles)} triangles · ${n(st.vertices)} vertices · ${renderer.batches.length} batches`],
     ['memory', `${st.bytes < 1048576 ? (st.bytes / 1024).toFixed(0) + ' KB' : (st.bytes / 1048576).toFixed(1) + ' MB'} geometry${heap ? ` · ${(heap / 1048576).toFixed(0)} MB JS heap` : ''}`],
   ];
+  // The last frame's main view (shadows and ambient occlusion draw more), and the magic trees in low detail.
+  const cells = renderer.hasLow ? [...renderer.cellTall.keys()].filter((i) => renderer.cellTall[i] > 0) : [];
+  rows.splice(4, 0, ['drawn', `${n(st.drawn || 0)} triangles${cells.length ? ` · trees simplified in ${n(cells.filter((i) => renderer.cellLow[i]).length)} of ${n(cells.length)} grid cells` : ''}`]);
   if (info) rows.push(['adapter', [info.vendor, info.architecture, info.description].filter(Boolean).join(' · ') || 'unknown']);
   el.innerHTML = rows.map(([k, v]) => `<div><b>${k}</b>${v}</div>`).join('');
   diagReset();
