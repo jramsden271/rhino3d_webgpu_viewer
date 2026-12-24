@@ -180,10 +180,14 @@ export function solarCal(altitude, beam, diffuse, { lit = true, groundBeam = bea
   // Each part's flux on the body (W/m² of body surface), and the radiant temperature rise it makes:
   // absorbed short-wave over long-wave emissivity (0.95), over the radiative heat transfer coefficient (6 W/m²K).
   const rise = (flux) => (flux * absorptivity) / 0.95 / (6 * fEff);
-  const direct = lit && iDir ? rise(fEff * solarProjectionFactor(up, sharp, sitting) * iDir) : 0;
-  const sky = rise(fEff * skyView * 0.5 * iDiff);
-  const reflected = rise(fEff * (reflectedFlux ?? skyView * 0.5 * (iGround * Math.sin((up * Math.PI) / 180) + iDiff) * groundReflectance));
-  return { direct, diffuse: sky, reflected, total: direct + sky + reflected };
+  // The light on the part of the body that exchanges radiation (W/m²), for radiantBalance.
+  const flux = {
+    direct: lit && iDir ? solarProjectionFactor(up, sharp, sitting) * iDir : 0,
+    diffuse: skyView * 0.5 * iDiff,
+    reflected: reflectedFlux ?? skyView * 0.5 * (iGround * Math.sin((up * Math.PI) / 180) + iDiff) * groundReflectance,
+  };
+  const direct = rise(fEff * flux.direct), sky = rise(fEff * flux.diffuse), reflected = rise(fEff * flux.reflected);
+  return { direct, diffuse: sky, reflected, total: direct + sky + reflected, flux };
 }
 
 // Fraction of the body's surface that faces the sun (fp, the projected area factor), interpolated by
@@ -293,11 +297,50 @@ export function surroundingsGains(view, dnr, diffuse, ta = 20, tSky = null) {
   };
 }
 
+// The mean radiant temperature from the whole balance of radiation on the body, rather than by adding
+// a rise for each part as solarCal, skyLongwaveMrtDelta and surroundingsGains do. Those follow a
+// straight line; radiation goes with the fourth power of the temperature, so in strong sun their sum
+// comes out several degrees high. Here what the body absorbs is added up in W/m² (short-wave by 0.7,
+// long-wave by its emissivity, 0.95), and the MRT is the temperature all round that would give as much.
+//   ta        the air temperature, °C
+//   flux      the light on the body, W/m² (solarCal's flux)
+//   bins      the surfaces seen (surroundingsView's or openGroundView's)
+//   dnr, dhi  the sun and skylight on them: direct normal and diffuse horizontal, W/m²
+//   horizIr   horizontal infrared from the sky, W/m²; without it the sky is as warm as the air
+//   skyLong   the share of the sky seen by long-wave, 1 in the open
+// Each surface has the temperature of surfaceResponse's balance, never below the air's (how they cool
+// at night needs their past hours). The sky's long-wave is the weather file's, not divided by the
+// body's emissivity first as skyTemperature does. What is neither sky nor a surface counted (the share
+// of the light glass lets through) is at the air temperature.
+// Gives { mrt, direct, diffuse, reflected, warmth, sky }: the parts, °C, are shares of the MRT less the
+// air temperature, in proportion to what each adds to the balance (sky with what surfaces mirror of it),
+// so they add up to it exactly.
+const SIGMA = 5.6697e-8, BODY_ABSORBS = 0.7, BODY_EMITS = 0.95;
+export function radiantBalance({ ta, flux, bins, dnr = 0, dhi = 0, horizIr = 0, skyLong = 1 }) {
+  const tk = ta + 273.15, air = SIGMA * tk ** 4, iDir = dnr > 0 ? dnr : 0, iDif = dhi > 0 ? dhi : 0;
+  const ir = horizIr > 0 ? horizIr : air, cold = tk - (ir / SIGMA) ** 0.25, hr = (4 * air) / tk;
+  // Long-wave over (or under) what surroundings at the air temperature would give.
+  let warm = 0, sky = 0.5 * skyLong * (ir - air);
+  for (const { S, w, c, f } of bins) {
+    if (!(w > 0)) continue;
+    const rise = Math.max(0, (S.a * (iDir * c + iDif * f) - S.b * hr * cold * f) / w);
+    warm += w * S.eps * (SIGMA * (tk + rise) ** 4 - air);
+    sky += (1 - S.eps) * f * (ir - air);
+  }
+  const parts = { direct: BODY_ABSORBS * flux.direct, diffuse: BODY_ABSORBS * flux.diffuse, reflected: BODY_ABSORBS * flux.reflected, warmth: BODY_EMITS * warm, sky: BODY_EMITS * sky };
+  const more = Object.values(parts).reduce((s, v) => s + v, 0);
+  const mrt = Math.max(0, tk ** 4 + more / (BODY_EMITS * SIGMA)) ** 0.25 - 273.15;
+  // °C for each W/m²: by the balance as a whole, or its slope when the parts all but cancel out.
+  const k = Math.abs(more) > 1e-3 ? (mrt - ta) / more : 1 / (BODY_EMITS * hr);
+  for (const p of Object.keys(parts)) parts[p] *= k;
+  return { mrt, ...parts };
+}
+
 // The view of open level ground in the sun all round (of material s, a surfaceResponse; plain by
 // default), for surroundingsGains: what is assumed with no model to look at. altitude: the sun's, degrees.
 export function openGroundView(altitude, s = SURFACE_PLAIN) {
   const direct = altitude > 0 ? Math.sin((Math.min(altitude, 90) * Math.PI) / 180) / 2 : 0;
   return { direct, diffuse: 0.5, surfaces: 0.5, sunlit: altitude > 0 ? 1 : 0,
     reflDir: s.rho * direct, reflDif: s.rho * 0.5, warmDir: s.eps * s.a * direct, warmDif: s.eps * s.a * 0.5,
-    warmSky: s.eps * s.b * 0.5, mirror: (1 - s.eps) * 0.5, mats: null };
+    warmSky: s.eps * s.b * 0.5, mirror: (1 - s.eps) * 0.5, mats: null, bins: [{ S: s, w: 0.5, c: direct, f: 0.5 }] };
 }

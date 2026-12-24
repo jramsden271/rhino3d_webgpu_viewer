@@ -57,3 +57,22 @@ surfaces got none, walls half, undersides all of the ground's light).
 - [ ] Change **Ground reflects** with results showing: they change at once, with no new run.
 - [ ] The readout under the cursor lists the reflected light, and the rows add up.
 - [ ] Time in sun is unchanged.
+
+## 24 December 2026
+
+### Radiant temperature: the full radiation balance (#30)
+
+The mean radiant temperature, and so the UTCI, now comes from the whole balance of radiation on the body. **Method** in the
+Radiant temperature widget switches back to adding the parts, as SolarCal and Ladybug do. Expect it to be lower in strong
+sun: in the demo model, about 6 to 7 °C on the radiant temperature and 1.5 to 2 °C on the UTCI.
+
+Also fixed: the reading could stay on "Working it out…" until something moved, if the sky view finished after the last frame drawn.
+
+Checked so far: the Node tests, and three people in the demo model in a browser, day and night, with made-up weather.
+
+- [ ] Switch **Method** with a person selected: the bars, the person's card, the UTCI and people coloured by UTCI all change.
+- [ ] The choice is still there after reloading.
+- [ ] The bars add up to Altogether, in sun, in shade and at night.
+- [ ] With a real weather file, compare **Parts added** with Ladybug's Outdoor Solar MRT, in the open.
+- [ ] Walk about with the widget open: as smooth as before.
+- [ ] Place a person and don't move the mouse: the reading appears by itself.

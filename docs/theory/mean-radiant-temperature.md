@@ -6,10 +6,10 @@ the MRT that goes into the UTCI in **Thermal comfort**. The README says how to u
 
 Written on 24 December 2026 from the code on `develop`. If the code changes, change this too.
 
-**In short:** the MRT starts at the air temperature, and five parts are added to it: sun, skylight,
-reflected light, warm surfaces and cold sky. The short-wave parts follow SolarCal (ASHRAE 55). The cold
-sky follows ladybug-comfort. The reflected light and warm surfaces are this project's own method, based on
-what the person sees. It suits comparing places, times and designs. It has not been checked against
+**In short:** the radiation a person takes in is added up, from the sun, skylight, reflected light, warm
+surfaces and the cold sky, and turned into a temperature. The light on the body follows SolarCal
+(ASHRAE 55). The reflected light and warm surfaces are this project's own method, based on what the person
+sees. An older way of adding the parts up, as SolarCal and ladybug-comfort do, is kept as a setting to compare with. It suits comparing places, times and designs. It has not been checked against
 measurements, and [some gaps](#known-gaps) can move the result by several degrees.
 
 ## What MRT is
@@ -47,15 +47,48 @@ it is mostly about the sun, and it can be tens of degrees above the air temperat
 
 ## The calculation
 
+There are two methods, chosen by **Method** in the Radiant temperature widget. They share the same light and
+surfaces (parts 1 to 4 below) and differ in how they put them together. `Ta` is the air temperature, °C. The code is
+`comfortFor` in `src/main.js`, with the formulas in `src/utci.js`.
+
+### Full balance (the default)
+
+Added on 24 December 2026 ([#30](https://github.com/jramsden271/rhino3d_webgpu_viewer/issues/30)); `radiantBalance`
+in the code. It adds up what the body absorbs, `S` (W/m²), then finds the temperature all round that would give as much:
+
+```
+S   = 0.7 × (E_sun + E_sky + E_reflected) + 0.95 × L
+MRT = ( S / (0.95 × σ) )^¼ − 273.15
+```
+
+`L` is the long-wave reaching the body, averaged over the sphere of directions round it:
+
+```
+L = 0.5 × s_long × IR  +  Σ w × [ ε × σ × T_surface⁴ + (1 − ε) × ( F × IR + (1 − F) × σ × Ta⁴ ) ]  +  the rest × σ × Ta⁴
+```
+
+- The first term is the sky, using the weather file's infrared directly. `s_long` is the share of the sky seen.
+- The second is each surface seen: what it gives off at its own temperature (part 4), and what it mirrors.
+- The rest is the share of light that glass lets through, which is taken to be at the air temperature.
+
+Surfaces of the same material are grouped by how much sun and sky they face (up to 128 groups a material), and each
+group has its own temperature, never below the air's. If the file has no infrared, the sky is as warm as the air.
+
+**The bars in the widget** are shares of the result, in proportion to what each part adds to `S`, so they add
+up exactly. With this method a part has no size of its own: more sun makes every other bar slightly smaller.
+
+### Parts added (as SolarCal and ladybug-comfort)
+
 ```
 MRT = Ta + ΔT_sun + ΔT_sky light + ΔT_reflected + ΔT_warm surfaces + ΔT_cold sky
 ```
 
-`Ta` is the air temperature, °C. The code is `comfortFor` in `src/main.js`, with the formulas in `src/utci.js`.
+The rises are given under each part below. This treats radiation as a straight line, so it reads high in strong sun. It was
+the only method before 24 December 2026.
 
 ### Short-wave: from light to temperature
 
-SolarCal [2, 3] turns radiation on the body, `E` (W/m² of the surface that exchanges radiation), into a rise in MRT:
+With parts added, SolarCal [2, 3] turns radiation on the body, `E` (W/m² of the surface that exchanges radiation), into a rise in MRT:
 
 ```
 ΔT = E × α / (ε × h_r) = E × 0.7 / (0.95 × 6) = 0.123 × E
@@ -127,8 +160,10 @@ h = 13.66 + storage          (W/m²K; 2 × 13.66 + storage for leaves)
 - `storage` stands in for thermal mass: the lesser of √(kρc·ω) (a deep material) and ρc·thickness·ω (a thin
   sheet), with ω = 2π / 24 h. Water always uses the second.
 
-`ΔT_warm surfaces` is the sum of `w × ε × ΔT_surface` over the surfaces seen. If that sum is below 0
-it is set to 0, so at night surfaces are at the air temperature.
+`T_sky` here is the sky's temperature from `IR`: as in part 5 with parts added, and without dividing by 0.95 in the full balance.
+
+With parts added, `ΔT_warm surfaces` is the sum of `w × ε × ΔT_surface` over the surfaces seen. If that sum is below 0
+it is set to 0. The full balance does the same surface by surface instead. Either way, surfaces are at the air temperature at night.
 
 The 13.66 is **not from a source**. It was chosen so that aged asphalt comes out at 24 W/m²K in all, the
 figure used for every surface before materials were added. The 24 has no source recorded either (see
@@ -146,6 +181,8 @@ figure used for every surface before materials were added. The 24 has no source 
 
 ### 5. Cold sky
 
+The full balance has this in `L`. With parts added:
+
 ```
 ΔT_cold sky = 0.5 × s_long × (T_sky − Ta)  −  Σ w × (1 − ε) × F × (Ta − T_sky)
 T_sky = ( IR / (0.95 × σ) )^¼ − 273.15
@@ -161,24 +198,28 @@ instead. It is large only for bare metal.
 Standing in the open on unfinished concrete, no facing set: air 28 °C, sun 60° up, `DNI` 800, `DHI` 120 and
 `IR` 350 W/m². The sky comes out at 10.8 °C.
 
-| Part | In sun | Person in shade |
-| --- | --- | --- |
-| Sun on the person | +17.1 | 0 |
-| Skylight | +7.4 | +7.4 |
-| Reflected light | +15.0 | +15.0 |
-| Warm surfaces | +6.6 | +6.6 |
-| Cold sky | −9.5 | −9.5 |
-| **MRT** | **64.5 °C** | **47.4 °C** |
+| Part | In sun, full balance | In sun, parts added | In shade, full balance | In shade, parts added |
+| --- | --- | --- | --- | --- |
+| Sun on the person | +14.3 | +17.1 | 0 | 0 |
+| Skylight | +6.2 | +7.4 | +6.6 | +7.4 |
+| Reflected light | +12.5 | +15.0 | +13.4 | +15.0 |
+| Warm surfaces | +5.8 | +6.6 | +6.2 | +6.6 |
+| Cold sky | −8.9 | −9.5 | −9.5 | −9.5 |
+| **MRT** | **57.9 °C** | **64.5 °C** | **44.6 °C** | **47.4 °C** |
 
-The second column is the shade of something very small, so the ground and sky stay the same. Under a real
-canopy or beside a building, the other parts change too. `tools/test-utci.js` checks this example.
+In cool sun the difference can go the other way: with 5 °C air, a sun 30° up, `DNI` 500, `DHI` 80 and `IR` 250 W/m², the full
+balance gives 27.9 °C and parts added 25.3 °C.
+
+"In shade" is the shade of something very small, so the ground and sky stay the same. Under a real
+canopy or beside a building, the other parts change too. `tools/test-utci.js` checks these examples.
 
 ## What comes from where
 
 | Part of the method | Source |
 | --- | --- |
 | Sun, skylight, constants and body tables | SolarCal [2, 3], as coded in jsthermalcomfort [6] |
-| Measured diffuse outdoors, cold sky, sky temperature | ladybug-comfort [5] |
+| Measured diffuse outdoors; with parts added, the cold sky and sky temperature | ladybug-comfort [5] |
+| The full balance | The definition of MRT [1], with SolarCal's body constants. The grouping of surfaces is this project's |
 | How bright each part of the sky is | Perez all-weather sky [4], with the coefficients in Radiance's gendaymtx |
 | Reflected light and warm surfaces from what the person sees | This project |
 | Surface temperatures, including the 13.66 and the storage term | This project, from standard heat transfer |
@@ -187,7 +228,7 @@ canopy or beside a building, the other parts change too. `tools/test-utci.js` ch
 | Canopy transmittance | Konarska et al. [11], but see gap 9 |
 | Evaporative shares | Bowen ratios in Oke [9] and Grimmond and Oke [12], reduced by judgement |
 
-**Differences from ladybug-comfort** [5]: reflected light and warm surfaces depend on what the person sees,
+**Differences from ladybug-comfort** [5], even with parts added: reflected light and warm surfaces depend on what the person sees,
 rather than on one ground reflectance and a surface temperature you supply; the skylight uses Perez's sky;
 `h_r` is 6, not 6.012; and short-wave is counted whenever the sun is up, not only from 2° up.
 
@@ -196,6 +237,8 @@ rather than on one ground reflectance and a surface temperature you supply; the 
 - The three short-wave parts match jsthermalcomfort's `solar_gain` to its 0.1 °C rounding, for 14 cases.
 - The cold sky matches ladybug-comfort's formula, worked out by hand, for 5 cases.
 - Open ground gives SolarCal's own reflection.
+- The full balance gives the air temperature when everything is at the air temperature, the right fourth-power average of half
+  ground and half sky, and parts that add up to the total.
 - The sky view weights match exact answers for simple shapes (`tools/test-skyview.js`).
 
 **Not checked:** the whole MRT against measurements, or against another outdoor model such as SOLWEIG [13].
@@ -226,10 +269,9 @@ Roughly in order of how much they matter. The sizes given are our own estimates 
 
 ### In the physics
 
-1. **The parts are added in straight lines.** Radiation goes with the fourth power of temperature, but
-   every part here is a simple addition, as in SolarCal. Doing the worked example with the full balance gives
-   58.1 °C, not 64.5 °C in sun, and 44.9 °C, not 47.4 °C in shade. So hot, sunny results probably read high, by about
-   6 °C there. In cool sun it can go the other way: 25.3 °C against 28.0 °C, for 5 °C air and a sun 30° up.
+1. **Fixed in the full balance (#30): the parts were added in straight lines.** Radiation goes with the fourth power of
+   temperature. This still applies with **Parts added**, by about 6 °C in the worked example. Surface temperatures (part 4)
+   still use a straight-line loss to the air in both methods.
 2. **No memory of earlier hours** (#28). Paving that stays hot into the evening, walls that peak after the sun has
    left them, and surfaces cooler than the air on a clear night are all missing. Evening MRT near heavy
    sunlit materials will read low. The storage term lowers the peak, but doesn't delay it.
@@ -243,7 +285,7 @@ Roughly in order of how much they matter. The sizes given are our own estimates 
 6. **No mirror-like reflections** (#29). Sun off a glazed façade is spread evenly in all directions.
 7. **The sky's long-wave is even all over.** Real skies send more from near the horizon. In SOLWEIG,
    allowing for this raised MRT by up to 1.5 °C in open places [15].
-8. **The sky temperature is divided by the body's emissivity**, following ladybug-comfort. That makes the sky about
+8. **With parts added, the sky temperature is divided by the body's emissivity**, following ladybug-comfort (the full balance doesn't). That makes the sky about
    3.6 °C warmer in the worked example than reading `IR` as a perfect emitter would, and the MRT about 1.8 °C higher.
 
 ### In the materials and geometry
@@ -277,11 +319,10 @@ Roughly in order of how much they matter. The sizes given are our own estimates 
 
 ## Worth doing next
 
-1. Replace the straight-line sum with the full radiation balance (gap 1). It needs no new data.
-2. Decide the canopy transmittance, and add a leaf-off option (gap 9).
-3. Stop windows counting as sky where something is behind them (gap 10).
-4. Compare a few simple cases with SOLWEIG or published six-direction measurements.
-5. Surfaces with memory (#28), which also removes the need for the 13.66.
+1. Decide the canopy transmittance, and add a leaf-off option (gap 9).
+2. Stop windows counting as sky where something is behind them (gap 10).
+3. Compare a few simple cases with SOLWEIG or published six-direction measurements.
+4. Surfaces with memory (#28), which also removes the need for the 13.66.
 
 ## References
 
@@ -330,7 +371,7 @@ What was looked at for this document is marked: **(a)** the source's own text, d
 | What | Where |
 | --- | --- |
 | Putting the parts together | `comfortFor` in `src/main.js` |
-| SolarCal, sky temperature, surface response, reflected light and warmth | `src/utci.js` |
+| The full balance (`radiantBalance`), SolarCal, sky temperature, surface response, reflected light and warmth | `src/utci.js` |
 | What the person sees, and the sums over it | `src/skyview.js` |
 | The ray to the sun | `sunRay` in `src/main.js` |
 | Which surfaces are in sun | `surroundingsLit` in `src/renderer.js` |

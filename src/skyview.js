@@ -180,9 +180,13 @@ export function surroundingPoints(data, N, eye) {
 // A surface that lets light through (glass, a canopy) counts as a surface by 1 - tau of its share;
 // the rest is the sky beyond above the horizon (skySeen), the ground beyond below it. Without surf,
 // every surface is utci.js's SURFACE_PLAIN.
+// bins, for utci.js's radiantBalance, has the surfaces seen sorted by material, how square they face
+// the sun where in sun, and how much sky they face, as a surface's warmth depends on both: a list of
+// { S (the material's response), w, c, f } (its share of the view, and the direct and diffuse shares).
 // Below the horizon, where nothing was seen, is counted as open level ground in the sun. In the
 // open (nothing seen at all) direct is sin(altitude) / 2 and diffuse 1/2.
 const PLAIN = { rho: 0.25, tau: 0, eps: 1, a: 0.75 / 24, b: 0, mat: -1 };
+const C_BINS = 16, F_BINS = 8, BINS = C_BINS * F_BINS; // for each material
 export function surroundingsView(data, N, { normals, block }, sun, lit, surf = null, nMat = 0) {
   const { dirs, sphereW } = skyTexels(N), sinAlt = Math.max(0, sun[2]);
   let direct = 0, diffuse = 0, surfaces = 0, sunlit = 0;
@@ -196,9 +200,10 @@ export function surroundingsView(data, N, { normals, block }, sun, lit, surf = n
     if (m >= 0) G.slot = m;
   }
   const n = surf ? surf.rho.length : 0;
-  // The sums for the materials go texel by texel into the arrays below (by material; the last
-  // slot for the plain material), and are added up at the end: much quicker than adding to each sum.
+  // The sums for the materials go texel by texel into the arrays below (by material, the last one
+  // the plain material, and bin), and are added up at the end: much quicker than adding to each sum.
   const M = nMat + 1, wC = new Float64Array(M), wF = new Float64Array(M), wSun = new Float64Array(M), wAll = new Float64Array(M);
+  const bC = new Float64Array(M * BINS), bF = new Float64Array(M * BINS), bW = new Float64Array(M * BINS);
   for (let k = 0; k < sphereW.length; k++) {
     const w = sphereW[k];
     if (data[k * 4 + 3] > 0.5) {
@@ -208,12 +213,15 @@ export function surroundingsView(data, N, { normals, block }, sun, lit, surf = n
       diffuse += w * f;
       surfaces += w;
       sunlit += w * l;
-      const o = Math.round(data[k * 4 + 3]) - 1;
+      const o = Math.round(data[k * 4 + 3]) - 1, cl = c * l;
+      let m = nMat, ws = w;
       if (o >= 0 && o < n && surf.mat[o] >= 0) {
-        const tau = surf.tau[o], m = surf.mat[o], ws = w * (1 - tau);
-        wC[m] += ws * c * l; wF[m] += ws * f; wAll[m] += ws;
+        const tau = surf.tau[o];
+        m = surf.mat[o]; ws = w * (1 - tau);
         if (tau > 0 && dirs[k * 3 + 2] < 0) wSun[G.slot] += w * tau;
-      } else { wC[nMat] += w * c * l; wF[nMat] += w * f; wAll[nMat] += w; }
+      }
+      const b = m * BINS + Math.min(C_BINS - 1, (cl * C_BINS) | 0) * F_BINS + Math.min(F_BINS - 1, (f * F_BINS) | 0);
+      bC[b] += ws * cl; bF[b] += ws * f; bW[b] += ws;
     } else if (dirs[k * 3 + 2] < 0) {
       direct += w * sinAlt;
       diffuse += w;
@@ -223,7 +231,18 @@ export function surroundingsView(data, N, { normals, block }, sun, lit, surf = n
     }
   }
   // Open ground (and what is beyond a see-through surface below the horizon): in the sun, facing up.
-  for (let m = 0; m < M; m++) { wC[m] += wSun[m] * sinAlt; wF[m] += wSun[m]; wAll[m] += wSun[m]; }
+  const bins = [];
+  for (let m = 0; m < M; m++) {
+    const S = m < nMat ? surf.byMat[m] : PLAIN;
+    for (let b = m * BINS; b < (m + 1) * BINS; b++) {
+      if (!bW[b]) continue;
+      wC[m] += bC[b]; wF[m] += bF[b]; wAll[m] += bW[b];
+      bins.push({ S, w: bW[b], c: bC[b], f: bF[b] });
+    }
+    if (!wSun[m]) continue;
+    wC[m] += wSun[m] * sinAlt; wF[m] += wSun[m]; wAll[m] += wSun[m];
+    bins.push({ S, w: wSun[m], c: wSun[m] * sinAlt, f: wSun[m] });
+  }
   const mats = surf ? new Float64Array(nMat) : null;
   for (let m = 0; m < M; m++) {
     if (!wAll[m]) continue;
@@ -233,7 +252,7 @@ export function surroundingsView(data, N, { normals, block }, sun, lit, surf = n
     mirror += (1 - S.eps) * wF[m];
     if (mats && m < nMat) mats[m] = wAll[m];
   }
-  return { direct, diffuse, surfaces, sunlit: surfaces > 0 ? sunlit / surfaces : 0, reflDir, reflDif, warmDir, warmDif, warmSky, mirror, mats };
+  return { direct, diffuse, surfaces, sunlit: surfaces > 0 ? sunlit / surfaces : 0, reflDir, reflDif, warmDir, warmDif, warmSky, mirror, mats, bins };
 }
 
 // The sky above the horizon in blocks of B x B texels (none spanning two faces), for weighting the

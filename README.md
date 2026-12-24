@@ -897,7 +897,9 @@ here even though you can walk through them; glass counts as opaque. It reads:
   0-1, which stands in for shelter until the viewer can estimate it. It starts at 0.5, a
   typical allowance for streets and buildings; the UTCI itself expects 10 m wind speeds. Wind
   below 0.5 m/s (including calm) is counted as 0.5 m/s, the lowest speed the UTCI was fitted for.
-- **Mean radiant temperature** starts from the air temperature. SolarCal (Arens et al. 2015,
+- **Mean radiant temperature** is worked out by the **Method** chosen in the
+  [Radiant temperature](#radiant-temperature) widget. The parts are the same for both, and the sizes given
+  below are with **Parts added**. It starts from the air temperature. SolarCal (Arens et al. 2015,
   ASHRAE 55 Appendix C) adds the short-wave light on the person, from the weather file's
   radiation for the hour, for the person's **Posture** and **Facing** (their card):
   - skylight, from the diffuse horizontal radiation, in sun or shade;
@@ -989,6 +991,12 @@ Click **Tools → Radiant temperature** for the mean radiant temperature of the 
 it warms the person and to the left where it cools them, in °C from the air temperature. The parts
 are the sun on you, skylight, reflected light, warm surfaces and the cold sky (see
 [Thermal comfort](#thermal-comfort)), and **Altogether** is their sum. It needs a weather file.
+
+**Method** sets how the parts are put together, here and in the UTCI, and is remembered on this
+computer. **Full balance** (the default) adds up the radiation the body takes in, in W/m², and finds the
+temperature that gives as much; each bar is its share of the result. **Parts added** works out a rise
+for each part and adds them, as SolarCal and ladybug-comfort do, to compare with them: it reads several
+degrees higher in strong sun, as radiation goes with the fourth power of the temperature.
 
 The method, its sources and its known gaps are in
 [docs/theory/mean-radiant-temperature.md](docs/theory/mean-radiant-temperature.md).

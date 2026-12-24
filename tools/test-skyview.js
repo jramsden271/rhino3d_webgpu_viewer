@@ -2,7 +2,7 @@
 // factors for skies with known answers, and the surroundings on level ground:  node tools/test-skyview.js
 
 const { skyTexels, skyTexelAt, skyViewFactors, skyViewPoint, surroundingPoints, surroundingsView, skyBlocks, skySeen, skyLightSeen } = require('../src/skyview.js');
-const { surfaceResponse } = require('../src/utci.js');
+const { openGroundView, radiantBalance, surfaceResponse } = require('../src/utci.js');
 const { energyMaterial, ENERGY_MATERIALS } = require('../src/energymaterials.js');
 const { perezSky } = require('../src/exposure.js');
 
@@ -91,6 +91,14 @@ for (const N of [64, 128]) {
   check(v.mats[gi] > 0.49 && v.mats[ci] > 0.2, `grass and canopy seen (${v.mats[gi].toFixed(3)}, ${v.mats[ci].toFixed(3)})`);
   const plain = surroundingsView(data, N, pts, sun, new Float32Array(pts.pos.length / 3).fill(1));
   check(v.reflDir < plain.reflDir, 'grass and leaves reflect less than the plain quarter');
+  // The bins hold all of it, and give the radiant temperature of open grass as openGroundView does.
+  for (const [i, k] of [['c', 'reflDir'], ['f', 'reflDif']]) check(near(v.bins.reduce((t, b) => t + b.S.rho * b[i], 0), v[k], 1e-12), `bins add up to ${k}`);
+  check(near(v.bins.reduce((t, b) => t + b.w, 0), v.mats.reduce((t, x) => t + x, 0), 1e-12), 'bins add up to the share of the view');
+  const sinA = sun[2], flux = { direct: 0, diffuse: 0, reflected: 0 }, sky = { ta: 25, flux, dnr: 800, dhi: 100, horizIr: 340 };
+  const below = data.map((x, k) => (dirs[Math.floor(k / 4) * 3 + 2] < 0 ? x : 0)), pb = surroundingPoints(below, N, eye);
+  const vb = surroundingsView(below, N, pb, sun, new Float32Array(pb.pos.length / 3).fill(1), T, ENERGY_MATERIALS.length);
+  const seenT = radiantBalance({ ...sky, bins: vb.bins }).mrt, openT = radiantBalance({ ...sky, bins: openGroundView((Math.asin(sinA) * 180) / Math.PI, grass).bins }).mrt;
+  check(near(seenT, openT, 0.05), `open grass seen (${seenT.toFixed(2)}) as open ground (${openT.toFixed(2)})`);
   const seen = skySeen(data, N, T), none = skySeen(data, N);
   const tau = surfaceResponse(energyMaterial('tree-canopy')).tau;
   check(none.short < 0.5 && near(seen.short, none.short + (1 - none.short) * tau, 1e-3), `sky through the canopy: ${seen.short.toFixed(3)} (open part ${none.short.toFixed(3)}, tau ${tau})`);

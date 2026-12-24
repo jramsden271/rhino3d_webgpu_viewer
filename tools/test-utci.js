@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { utci, utciMany, utciInRange, utciCategory, solarCal, SOLARCAL_POSTURES, skyLongwaveMrtDelta, skyTemperature, surroundingsGains, openGroundView, surfaceResponse, surfaceStorage, SURFACE_H_OUT } = require('../src/utci.js');
+const { utci, utciMany, utciInRange, utciCategory, solarCal, SOLARCAL_POSTURES, skyLongwaveMrtDelta, skyTemperature, surroundingsGains, openGroundView, radiantBalance, surfaceResponse, surfaceStorage, SURFACE_H_OUT } = require('../src/utci.js');
 
 // [air temperature °C, mean radiant temperature °C, wind speed m/s, relative humidity %, UTCI °C]
 const REFERENCE = [
@@ -110,6 +110,33 @@ check(R('glass-clear').tau > 0.5 && R('glass-clear').tauLong === 0 && R('tree-ca
   const s = solarCal(60, 800, 120, { reflectedFlux: g.reflectedFlux }), cold = skyLongwaveMrtDelta(ir, ta) + g.mirror;
   const got = [s.direct, s.diffuse, s.reflected, g.warmth, cold, ta + s.total + g.warmth + cold], want = [17.1, 7.4, 15.0, 6.6, -9.5, 64.5];
   check(got.every((v, i) => Math.abs(v - want[i]) < 0.06), `the documented example: ${got.map((v) => v.toFixed(2))}, expected ${want}`);
+}
+// The full balance of radiation (radiantBalance).
+{
+  const dark = { direct: 0, diffuse: 0, reflected: 0 }, night = openGroundView(-10, R('concrete-unfinished')).bins;
+  for (const ta of [-20, 5, 30]) {
+    const air = 5.6697e-8 * (ta + 273.15) ** 4;
+    for (const horizIr of [air, 0]) check(Math.abs(radiantBalance({ ta, flux: dark, bins: night, horizIr }).mrt - ta) < 1e-9, `everything at ${ta} °C: the MRT is the air temperature`);
+  }
+  // Half a black ground at the air temperature, half a sky: the fourth-power mean of the two.
+  const black = [{ S: { rho: 0, eps: 1, a: 0, b: 0 }, w: 0.5, c: 0, f: 0.5 }], half = ((293.15 ** 4 + 263.15 ** 4) / 2) ** 0.25 - 273.15;
+  check(Math.abs(radiantBalance({ ta: 20, flux: dark, bins: black, horizIr: 5.6697e-8 * 263.15 ** 4 }).mrt - half) < 1e-9, 'half ground, half sky');
+  // The parts add up; small ones match the parts added up in a straight line; large ones come out lower.
+  const both = (id, alt, dnr, dhi, horizIr, ta, lit = true) => {
+    const view = openGroundView(alt, R(id)), g = surroundingsGains(view, dnr, dhi, ta, skyTemperature(horizIr));
+    const s = solarCal(alt, dnr, dhi, { lit, reflectedFlux: g.reflectedFlux }), b = radiantBalance({ ta, flux: s.flux, bins: view.bins, dnr, dhi, horizIr });
+    check(Math.abs(b.direct + b.diffuse + b.reflected + b.warmth + b.sky - (b.mrt - ta)) < 1e-9, `${id}: the parts add up`);
+    return { b, added: ta + s.total + g.warmth + g.mirror + skyLongwaveMrtDelta(horizIr, ta) };
+  };
+  // A little light: the slope of the fourth power at the air temperature.
+  const slope = 0.7 / (0.95 * 4 * 5.6697e-8 * 293.15 ** 3), faint = radiantBalance({ ta: 20, flux: { direct: 1, diffuse: 0, reflected: 0 }, bins: night }).mrt - 20;
+  check(Math.abs(faint / slope - 1) < 0.01, `1 W/m² of light: ${faint} °C, expected ${slope}`);
+  // The cases in docs/theory/mean-radiant-temperature.md: change them there too.
+  for (const [name, args, added, want] of [
+    ['hot sun', ['concrete-unfinished', 60, 800, 120, 350, 28], 64.5, 57.9], ['hot shade', ['concrete-unfinished', 60, 800, 120, 350, 28, false], 47.4, 44.6], ['cool sun', ['concrete-unfinished', 30, 500, 80, 250, 5], 25.3, 27.9]]) {
+    const r = both(...args);
+    check(Math.abs(r.added - added) < 0.06 && Math.abs(r.b.mrt - want) < 0.06, `${name}: parts added ${r.added.toFixed(2)} (${added}), full balance ${r.b.mrt.toFixed(2)} (${want})`);
+  }
 }
 
 const t0 = performance.now();

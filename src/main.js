@@ -12,7 +12,7 @@ import { Zip } from './zip.js';
 import { dateFromDayOfYear, dayOfYear, daysInYear, fmtHour, moonLight, moonPosition, siderealTime, solarPosition, sunLight, sunPathDiagram, sunVector } from './sun.js';
 import { EPW, EPW_YEAR } from './epw.js';
 import { CLOUD_SPEED_MAX, cloudShadeAt, weatherSky } from './clouds.js';
-import { SOLARCAL_POSTURES, UTCI_CATEGORIES, UTCI_WIND_MIN, openGroundView, skyLongwaveMrtDelta, skyTemperature, solarCal, surfaceResponse, surroundingsGains, utci, utciCategory, utciInRange } from './utci.js';
+import { radiantBalance, SOLARCAL_POSTURES, UTCI_CATEGORIES, UTCI_WIND_MIN, openGroundView, skyLongwaveMrtDelta, skyTemperature, solarCal, surfaceResponse, surroundingsGains, utci, utciCategory, utciInRange } from './utci.js';
 import { ColourScales } from './colourscales.js';
 import { RESULT_PARSERS, cfdMapFind, cfdMapValueAt, cfdMapValues, cfdMapVertices, parseResultsFile, resultParsersFor, streamlineVertices } from './results.js';
 import { Meshes } from './mesh.js';
@@ -44,7 +44,7 @@ const canvas = $('gfx');
 //   viewed (readStored). Lamps added in the viewer are not kept.
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('3dm-viewer') || '{}'); } catch (e) { return {}; } })();
 let clearingData = false; // Clear saved data has started: nothing more is saved before the page reloads
-const savePrefs = () => { if (clearingData) return; try { localStorage.setItem('3dm-viewer', JSON.stringify({ mode: state.mode, showEdges: state.showEdges, showCurves: state.showCurves, ao: state.ao, specials: state.specials, animations: state.animations, pictures: state.pictures, hatches: state.hatches, walk: walker.settings, drive: driver.settings, comfortWind: state.comfort.wind, comfortClouds: state.comfort.clouds, comfortPosture: state.comfort.posture, skyViewMode: state.skyView.mode, skyViewSunPath: state.skyView.sunPath, colourScales: ColourScales.choices, cloudSpeed: clouds.speed, sideWidth: state.sideWidth, dateMode: state.dateMode, timeMode: state.timeMode, personColour: state.person.colour, theme: state.theme })); } catch (e) { /* storage unavailable */ } };
+const savePrefs = () => { if (clearingData) return; try { localStorage.setItem('3dm-viewer', JSON.stringify({ mode: state.mode, showEdges: state.showEdges, showCurves: state.showCurves, ao: state.ao, specials: state.specials, animations: state.animations, pictures: state.pictures, hatches: state.hatches, walk: walker.settings, drive: driver.settings, comfortWind: state.comfort.wind, comfortClouds: state.comfort.clouds, comfortPosture: state.comfort.posture, mrtMethod: state.comfort.mrt, skyViewMode: state.skyView.mode, skyViewSunPath: state.skyView.sunPath, colourScales: ColourScales.choices, cloudSpeed: clouds.speed, sideWidth: state.sideWidth, dateMode: state.dateMode, timeMode: state.timeMode, personColour: state.person.colour, theme: state.theme })); } catch (e) { /* storage unavailable */ } };
 
 const state = {
   devMode: false, // the secret developer mode: five quick clicks on the home screen's logo; never saved, so a refresh ends it
@@ -78,7 +78,9 @@ const state = {
   // details: the Details section is open.
   // clouds: count the simulated cloud over the camera, rather than the hour's average sun.
   comfort: { panel: false, details: false, wind: prefs.comfortWind >= 0 && prefs.comfortWind <= 1 ? prefs.comfortWind : 0.5, clouds: prefs.comfortClouds === true,
-    posture: SOLARCAL_POSTURES.includes(prefs.comfortPosture) ? prefs.comfortPosture : 'standing' },
+    posture: SOLARCAL_POSTURES.includes(prefs.comfortPosture) ? prefs.comfortPosture : 'standing',
+    // The radiant temperature by the full balance of radiation, or by adding its parts (see comfortFor).
+    mrt: prefs.mrtMethod === 'added' ? 'added' : 'balance' },
   // The Sky view widget: its picture ('mask' black and white, or 'fisheye' in the model's colours) and the sun's path on it.
   skyView: { panel: false, mode: prefs.skyViewMode === 'fisheye' ? 'fisheye' : 'mask', sunPath: prefs.skyViewSunPath !== false },
 };
@@ -6182,12 +6184,16 @@ function comfortFor(w, a, sl, sv, su) {
   const tSky = w.horizontalInfrared > 0 ? skyTemperature(w.horizontalInfrared) : null;
   const g = surroundingsGains(view, w.directNormal, dif, ta, tSky);
   const sc = solarCal(pos ? pos.altitude : 0, beam, dif, { lit: !!sun, posture, sharp: personSharp(pos, a?.facing || 'side'), skyView: skyLight, reflectedFlux: g.reflectedFlux });
-  const dSurr = g.warmth;
-  // The cold sky, day and night: seen, and mirrored in bare metal.
-  const dSky = skyLongwaveMrtDelta(w.horizontalInfrared, ta, seenLong) + g.mirror;
-  const tr = ta + sc.total + dSurr + dSky;
+  // The parts, °C from the air temperature: { direct, diffuse, reflected, warmth, sky (seen, and mirrored
+  // in bare metal, day and night) }, and the radiant temperature. By the full balance of radiation, or,
+  // to compare with SolarCal and ladybug-comfort, by adding up a rise for each part as they do.
+  const method = state.comfort.mrt;
+  const mrt = method === 'added'
+    ? { direct: sc.direct, diffuse: sc.diffuse, reflected: sc.reflected, warmth: g.warmth, sky: skyLongwaveMrtDelta(w.horizontalInfrared, ta, seenLong) + g.mirror }
+    : radiantBalance({ ta, flux: sc.flux, bins: view.bins, dnr: w.directNormal, dhi: dif, horizIr: w.horizontalInfrared, skyLong: seenLong });
+  const tr = mrt.mrt ?? ta + mrt.direct + mrt.diffuse + mrt.reflected + mrt.warmth + mrt.sky;
   // Wind below the UTCI's 0.5 m/s is raised to it (utci does), so it is not counted as out of range.
-  return { w, pos, sun, sim, beam, tau, ta, rh, va, tr, sc, dSurr, dSky, seen, skyLight, view, value: utci(ta, tr, va, rh), inRange: utciInRange(ta, tr, Math.max(va, UTCI_WIND_MIN), rh) };
+  return { w, pos, sun, sim, beam, tau, ta, rh, va, tr, mrt, method, seen, skyLight, view, value: utci(ta, tr, va, rh), inRange: utciInRange(ta, tr, Math.max(va, UTCI_WIND_MIN), rh) };
 }
 
 // The sky seen in the sky view sv (skyview.js's skySeen, through what lets light through), kept
@@ -6301,7 +6307,7 @@ function surfacesSeenText(view) {
 
 // What the radiant temperature adds to the air temperature, part by part (those that add anything).
 function radiantParts(r, f) {
-  const parts = [[r.sc.direct, 'sun on you'], [r.sc.diffuse, 'skylight'], [r.sc.reflected, 'reflected light'], [r.dSurr, 'sun-warmed surfaces'], [r.dSky, 'cold sky']]
+  const parts = [[r.mrt.direct, 'sun on you'], [r.mrt.diffuse, 'skylight'], [r.mrt.reflected, 'reflected light'], [r.mrt.warmth, 'sun-warmed surfaces'], [r.mrt.sky, 'cold sky']]
     .filter(([v]) => Math.abs(v) >= 0.05).map(([v, what]) => `${v < 0 ? '−' : '+'} ${f(Math.abs(v))} ${what}`);
   return `<span class="fine">(${parts.length ? `air ${parts.join(' ')}` : '= air'})</span>`;
 }
@@ -6343,11 +6349,11 @@ function bindComfortPanel() {
 // each warms or cools it from the air temperature, as bars either side of zero.
 
 const MRT_PARTS = [
-  { id: 'direct', label: 'Sun on you', title: 'The direct sun on the person, in sunlight only (SolarCal)', of: (r) => r.sc.direct },
-  { id: 'diffuse', label: 'Skylight', title: 'Diffuse light from the sky seen, in sun or shade (SolarCal)', of: (r) => r.sc.diffuse },
-  { id: 'reflected', label: 'Reflected light', title: 'Sun and skylight reflected onto the person by the ground and walls seen, in sun or shade', of: (r) => r.sc.reflected },
-  { id: 'surr', label: 'Warm surfaces', title: 'Warmth from the ground and walls seen, warmed by the sun and skylight on them', of: (r) => r.dSurr },
-  { id: 'sky', label: 'Cold sky', title: 'Heat lost to the sky seen, colder than the air, day and night', of: (r) => r.dSky },
+  { id: 'direct', label: 'Sun on you', title: 'The direct sun on the person, in sunlight only (SolarCal)', of: (r) => r.mrt.direct },
+  { id: 'diffuse', label: 'Skylight', title: 'Diffuse light from the sky seen, in sun or shade (SolarCal)', of: (r) => r.mrt.diffuse },
+  { id: 'reflected', label: 'Reflected light', title: 'Sun and skylight reflected onto the person by the ground and walls seen, in sun or shade', of: (r) => r.mrt.reflected },
+  { id: 'surr', label: 'Warm surfaces', title: 'Warmth from the ground and walls seen, warmed by the sun and skylight on them', of: (r) => r.mrt.warmth },
+  { id: 'sky', label: 'Cold sky', title: 'Heat lost to the sky seen, colder than the air, day and night', of: (r) => r.mrt.sky },
 ];
 
 function toggleMrtPanel() {
@@ -6407,7 +6413,7 @@ function mrtChartHtml(r) {
     ${rows.map(bar).join('')}
     ${bar(total)}
     <div class="mrt-row mrt-foot"><span></span><span class="mrt-track"><span class="mrt-dir cool" style="right:${100 - zero}%">Cooler ←</span><span class="mrt-dir warm" style="left:${zero}%">→ Warmer</span></span></div>
-    <div class="mrt-unit fine">°C, from the air temperature</div>
+    <div class="mrt-unit fine">°C, from the air temperature${r.method === 'added' ? ' · parts added' : ''}</div>
   </div>`;
 }
 
@@ -6415,6 +6421,7 @@ function showMrtHelp() {
   Dialog.open({ title: 'Radiant temperature', html: true, width: 420, body: `<p>The <b>mean radiant temperature</b> is the temperature of the surroundings as the body feels them through radiation: sun, sky, ground and walls. With the air temperature, humidity and wind it makes up the UTCI in the Thermal comfort widget, at the same place, date and time.</p>
     <p>It starts from the air temperature, and each bar shows how much one part adds (warmer, to the right) or takes away (cooler, to the left), in °C:</p>
     <p><b>Sun on you</b>: the direct sun on the person, in sunlight only. <b>Skylight</b>: the diffuse light from the sky that can be seen. These two are SolarCal (ASHRAE 55, Appendix C), for the person's posture. <b>Reflected light</b>: sun and skylight reflected onto the person by the ground and walls seen, by what they are made of. <b>Warm surfaces</b>: the warmth of the ground and walls seen, warmer than the air by the sun and skylight on them. <b>Cold sky</b>: heat lost to the sky, which is colder than the air, most of all when it is clear (and as bare metal mirrors it).</p>
+    <p><b>Method</b> sets how the parts are put together, here and in the UTCI. <b>Full balance</b> adds up the radiation the body takes in, then finds the temperature that gives as much; each bar is its share of the result. <b>Parts added</b> works out a rise for each part and adds them, as SolarCal and Ladybug do: use it to compare with them. It reads several degrees higher in strong sun, because radiation does not follow a straight line.</p>
     <p><b>Altogether</b> is their sum: the mean radiant temperature less the air temperature. The skylight and the cold sky count only the sky that can be seen, as worked out in the Sky view widget, and the last two only the surfaces seen, and which of them are in sun. See the Thermal comfort widget's ? for more on each part.</p>` });
 }
 
@@ -6422,6 +6429,8 @@ function bindMrtPanel() {
   $('mrtClose').addEventListener('click', () => state.mrtPanel && toggleMrtPanel());
   $('mrtHelp').addEventListener('click', showMrtHelp);
   $('mrtAdd').addEventListener('click', openAttachDialog);
+  $('mrtMethod').value = state.comfort.mrt;
+  $('mrtMethod').addEventListener('change', (e) => { state.comfort.mrt = e.target.value; syncComfortPanel(); savePrefs(); });
 }
 
 // The Sky view widget ---------------------------------------------------------------------------
@@ -6457,6 +6466,7 @@ function checkSkyView() {
     skyView = v;
     syncSkyViewPanel();
     syncComfortPanel();
+    if (comfortShown()) checkSurroundings(); // not left to the next frame: there may be none until something moves
   }).finally(() => { skyViewBusy = false; });
 }
 
