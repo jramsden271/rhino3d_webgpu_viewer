@@ -240,7 +240,7 @@ canopy or beside a building, the other parts change too. `tools/test-utci.js` ch
 | Surface temperatures, including the 13.66 and the storage term | This project, from standard heat transfer |
 | Conductivity, density, specific heat | ISO 10456 and CIBSE Guide A [7, 8] |
 | Reflectance and emissivity | Oke [9], LBNL Heat Island Group; metals from Akbari and Konopacki [10] |
-| Canopy transmittance | Konarska et al. [11], but see gap 9 |
+| Canopy transmittance | Konarska et al. [11], see gap 9 |
 | Evaporative shares | Bowen ratios in Oke [9] and Grimmond and Oke [12], reduced by judgement |
 
 **Differences from ladybug-comfort** [5], even with parts added: reflected light and warm surfaces depend on what the person sees,
@@ -321,9 +321,10 @@ Roughly in order of how much they matter. The sizes given are our own estimates 
 
 ### In the materials and geometry
 
-9. **The canopy transmittance is too high, and there is no leaf-off setting** ([#32](https://github.com/jramsden271/rhino3d_webgpu_viewer/issues/32)).
-    The library uses 10% for deciduous trees and 5% for conifers. Its note gives 5–15%, citing Konarska et al. [11]. They
-    measured, on clear days in Gothenburg:
+9. **Trees don't follow the seasons, and their transmittance rests on few trees** ([#32](https://github.com/jramsden271/rhino3d_webgpu_viewer/issues/32)).
+    The library lets 3% of the sun through a deciduous tree in leaf, 49% through a bare one and 5% through a conifer. Bare
+    trees are a material to choose by hand, **Tree canopy, bare**: nothing goes by the date. The values are from Konarska
+    et al. [11], who measured, on clear days in Gothenburg:
 
     | Tree | Direct sun, in leaf | Direct sun, bare | All light, in leaf | All light, bare |
     | --- | --- | --- | --- | --- |
@@ -333,10 +334,12 @@ Roughly in order of how much they matter. The sizes given are our own estimates 
     | Cherry | 5.3% | 40.2% | 13.9% | 48.0% |
     | Black pine | 5.1% | – | 12.2% | – |
 
-    The 5–15% looks like the figures for all light, which include skylight coming in round the crown. The viewer works out
-    skylight separately, so the direct figures are the ones to use: 3% on average for the four deciduous trees in leaf, 49%
-    bare, and 5% for the pine. SOLWEIG uses 3% [19]. An older table gives more, such as 7–22% for lime in summer and 46–70% in winter,
-    without saying which light it means [20]. By our estimate, going from 10% to 3% lowers the MRT under a large tree in strong sun by about 1.5 °C and the UTCI by under 0.5 °C.
+    The deciduous values are the averages of the four trees' direct figures; the conifer's rests on the one pine. The
+    figures for all light include skylight coming in round the crown, which the viewer works out separately. SOLWEIG uses 3%
+    for trees in leaf [19]. An older table gives more, such as 7–22% for lime in summer and 46–70% in winter, without saying
+    which light it means [20]. Until 24 December 2026 the library used 10% in leaf. In the shade of the tree in
+    `glass-test.3dm`, on a sunny July day (made-up weather), going to 3% lowered the MRT from 41.0 to 39.5 °C and the UTCI from 26.1 to 25.7 °C.
+    The bare canopy's reflectance (10%) and emissivity (0.95) are assumed, not measured.
 10. **Only one layer of glass or canopy counts**: accepted, see [above](#accepted-limitation-one-layer-of-glass). Windows with
     something behind them no longer count as sky (#31).
 11. **One point stands for the whole body.** Someone with only their head and shoulders in sun is either in sun or in shade.
@@ -361,7 +364,7 @@ Roughly in order of how much they matter. The sizes given are our own estimates 
 
 ## Worth doing next
 
-1. Decide the canopy transmittance, and add a leaf-off option (gap 9).
+1. Trees that follow the season by themselves (gap 9).
 2. Compare a few simple cases with SOLWEIG or published six-direction measurements.
 3. Surfaces with memory (#28), which also removes the need for the 13.66.
 

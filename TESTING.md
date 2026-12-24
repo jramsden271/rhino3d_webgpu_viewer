@@ -91,3 +91,17 @@ the glazed façade the sky seen fell from 90% to 58%; by the glass screen and un
       one is a known limitation, accepted.)
 - [ ] Walk past trees and glass with the widget open: still smooth, on a big model too? The view is drawn twice there.
 - [ ] Sky view widget: unchanged (it treats glass and trees as solid).
+
+### Trees: less sun through leaves, and a bare tree (#32)
+
+Deciduous trees in leaf now let 3% of the sun through, not 10%. A new energy material, **Tree canopy, bare**, lets 49% through,
+for winter. It is chosen by hand on the tree layers: nothing goes by the date. Conifers stay at 5%.
+
+Checked so far: the Node tests, and in a browser, in the shade of the tree in `glass-test.3dm` on a sunny July day: radiant
+temperature 41.0 to 39.5 °C, UTCI 26.1 to 25.7 °C. With the bare tree there, 49.3 and 28.4 °C.
+
+- [ ] Double-click a tree layer and choose **Tree canopy, bare**. A person in its shade gets more sun, and the
+      trees turn greyish brown. They still have leaves: is that confusing?
+- [ ] Undo puts it back, and the choice is still there after reloading.
+- [ ] Trees made by the Vegetation magic material: changing the layer they were drawn on changes them.
+- [ ] A winter date with a real weather file, leaves and bare: is the difference believable?

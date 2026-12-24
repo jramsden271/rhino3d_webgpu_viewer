@@ -18,9 +18,9 @@ for (const m of ENERGY_MATERIALS) {
   // Only glass and tree canopies let sunlight through.
   assert.strictEqual(m.solarTransmittance > 0, m.kind === 'glazing' || m.id.startsWith('tree-canopy'), at + 'lets light through only if glass or canopy');
   assert.ok(m.source.length && m.source.every((s) => ENERGY_SOURCES[s]), at + 'known sources');
-  // Only plants, water and wet ground spend sunlight evaporating water.
+  // Only plants in leaf, water and wet ground spend sunlight evaporating water.
   assert.ok(m.evaporative >= 0 && m.evaporative < 1, at + 'evaporative is 0-1');
-  assert.strictEqual(m.evaporative > 0, m.kind === 'vegetation' || m.kind === 'water' || m.id === 'soil-moist', at + 'evaporates only if plants, water or wet ground');
+  assert.strictEqual(m.evaporative > 0, (m.kind === 'vegetation' && m.id !== 'tree-canopy-bare') || m.kind === 'water' || m.id === 'soil-moist', at + 'evaporates only if plants, water or wet ground');
   // How it looks in Rendered view: an sRGB colour, gloss and opacity, 0-1; only glass is see-through.
   const r = m.render;
   assert.ok(Array.isArray(r.rgb) && r.rgb.length === 3 && r.rgb.every((v) => v >= 0 && v <= 1), at + 'a colour');
@@ -39,5 +39,7 @@ assert.ok(isEnergyMaterial(ENERGY_DEFAULT));
 for (const r of MATERIAL_RULES) assert.ok(isEnergyMaterial(MAGIC_ENERGY[r.id]), `magic material ${r.name} has an energy material`);
 assert.strictEqual(energyMaterial('nonsense').id, ENERGY_DEFAULT, 'an unknown id gives the default');
 assert.strictEqual(energyMaterial('water').kind, 'water');
+// The sun through tree crowns, as measured (see ENERGY_SOURCES.trees).
+assert.deepStrictEqual(['tree-canopy', 'tree-canopy-bare', 'tree-canopy-conifer'].map((id) => energyMaterial(id).solarTransmittance), [0.03, 0.49, 0.05]);
 
 console.log('energy materials: all checks passed');

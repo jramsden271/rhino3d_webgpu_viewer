@@ -1890,7 +1890,7 @@ function syncEnergyHint() {
     : `Auto: ${info.magic ? `the ${SPECIAL[info.magic].name} magic material has none, so` : 'no magic material, so'} the default: ${energyMaterial(ENERGY_DEFAULT).name}.`;
   const pct = (v) => `${Math.round(v * 100)}%`;
   const props = matMixed.matEnergy || !same ? '' : [`Reflects ${pct(m.solarReflectance)} of sunlight`, m.solarTransmittance ? `lets ${pct(m.solarTransmittance)} through` : null,
-    `emissivity ${m.thermalEmissivity.toFixed(2)}`, `${m.density.toLocaleString()} kg/m³`, m.kind === 'vegetation' || m.kind === 'water' ? 'stays near air temperature (evaporates)' : null].filter(Boolean).join(' · ');
+    `emissivity ${m.thermalEmissivity.toFixed(2)}`, `${m.density.toLocaleString()} kg/m³`, m.evaporative && (m.kind === 'vegetation' || m.kind === 'water') ? 'stays near air temperature (evaporates)' : null].filter(Boolean).join(' · ');
   $('matEnergyHint').textContent = why;
   $('matEnergyProps').textContent = props;
   $('matEnergyProps').hidden = !props;

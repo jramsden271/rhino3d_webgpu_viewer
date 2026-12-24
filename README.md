@@ -340,7 +340,7 @@ Each layer has one, set in the same dialog (double-click the layer's row, in any
 - **Auto** (the default): the layer's magic material's own energy material (below), whether or
   not magic materials are shown; with no magic material, or one without its own, **Concrete,
   unfinished**. The dialog says which, and why.
-- Or any of the library's 40 materials, in seven groups: ground and paving, vegetation and
+- Or any of the library's 41 materials, in seven groups: ground and paving, vegetation and
   water, masonry and concrete, render and stone, metal and glass, roofing, timber.
 
 The dialog shows the material's share of sunlight reflected (and let through, for glass and tree
@@ -366,6 +366,10 @@ Choosing one gives the layer that look in Rendered view, so a layer of buff bric
 | Concrete | Concrete, unfinished |
 | Red masonry | Brick, red |
 
+Vegetation is always taken as in leaf (3% of the direct sun gets through), whatever the date. For
+winter, choose **Tree canopy, bare** (49%) on the tree layers. It changes the calculations and the
+colour, not the shape of the trees.
+
 Each material has a conductivity, density and specific heat (how it conducts and stores heat), a
 typical thickness, its solar reflectance (albedo), solar transmittance and thermal emissivity, its
 evaporative share (how much of the sunlight it takes up goes into evaporating water: about 0.6 for
@@ -375,7 +379,7 @@ glazing (lets sunlight through, not long-wave) or solid. The values are typical 
 density and specific heat from ISO 10456 and CIBSE Guide A; solar reflectance and emissivity from
 Oke's *Boundary Layer Climates* and the Lawrence Berkeley National Laboratory Heat Island Group's
 pavement and roof measurements; metal emissivity from Akbari and Konopacki; tree canopy
-transmittance from measurements of urban trees in summer; Bowen ratios from Grimmond and Oke's
+transmittance from measurements of direct sun through urban trees; Bowen ratios from Grimmond and Oke's
 and others' measurements. `src/energymaterials.js` lists them, with
 each material's sources.
 

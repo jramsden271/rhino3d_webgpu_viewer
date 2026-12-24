@@ -29,7 +29,8 @@ export const ENERGY_SOURCES = {
   oke: 'Oke, Boundary Layer Climates (2nd edn, 1987): albedo and emissivity of natural and urban surfaces',
   lbnl: 'Lawrence Berkeley National Laboratory Heat Island Group: solar reflectance of pavements and roofs',
   akbari: 'Akbari and Konopacki (1998): emissivity of roofing, metal and coatings',
-  trees: 'Measured transmissivity of urban tree crowns (summer, deciduous 5-15%; e.g. Konarska et al. 2014, Gothenburg)',
+  trees: 'Konarska et al. (2014), Gothenburg: direct sun through single tree crowns; deciduous 1.3-5.3% in leaf (3% on average) and 40-52% bare (49%), black pine 5.1%',
+  bare: 'Assumed: bark and twigs reflect about a fifth of the sun on them, over the half of the crown that is not gaps',
   glass: 'Typical single glazing (6 mm): clear, body-tinted and reflective-coated',
   bowen: 'Measured daytime Bowen ratios (sensible to latent heat): irrigated grass about 0.2-0.5, tree crowns 0.3-1, open water 0.1-0.3 (e.g. Grimmond and Oke; Oke, Boundary Layer Climates)',
 };
@@ -60,7 +61,9 @@ export const ENERGY_MATERIALS = [
 
   m('grass', 'Grass', G[1], [1.0, 1500, 1500, 0.1], [0.22, 0.96], 'vegetation', ['cibse', 'oke'], [[0.485, 0.54, 0.34]]),
   m('grass-dry', 'Grass, dry', G[1], [0.5, 1400, 1100, 0.1], [0.28, 0.94], 'solid', ['cibse', 'oke'], [[0.66, 0.62, 0.42]]),
-  m('tree-canopy', 'Tree canopy, deciduous', G[1], [0.5, 900, 3500, 0.001], [0.18, 0.97, 0.1], 'vegetation', ['oke', 'trees'], [[0.3, 0.38, 0.23]]),
+  m('tree-canopy', 'Tree canopy, deciduous', G[1], [0.5, 900, 3500, 0.001], [0.18, 0.97, 0.03], 'vegetation', ['oke', 'trees'], [[0.3, 0.38, 0.23]]),
+  // In winter, chosen by hand: nothing here goes by the date.
+  m('tree-canopy-bare', 'Tree canopy, bare', G[1], [0.2, 700, 1600, 0.005], [0.1, 0.95, 0.49], 'vegetation', ['oke', 'trees', 'bare'], [[0.42, 0.37, 0.31]]),
   m('tree-canopy-conifer', 'Tree canopy, coniferous', G[1], [0.5, 900, 3500, 0.001], [0.1, 0.98, 0.05], 'vegetation', ['oke', 'trees'], [[0.2, 0.3, 0.2]]),
   m('green-roof', 'Green roof, sedum', G[1], [0.5, 1200, 1500, 0.1], [0.2, 0.95], 'vegetation', ['cibse', 'oke'], [[0.45, 0.5, 0.3]]),
   m('water', 'Water', G[1], [0.6, 1000, 4190, 1.0], [0.06, 0.96], 'water', ['iso', 'oke'], [[0.218, 0.326, 0.343], 0.6]),

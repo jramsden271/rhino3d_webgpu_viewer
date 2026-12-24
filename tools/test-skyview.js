@@ -139,12 +139,14 @@ for (const N of [64, 128]) {
     return { sky: skySeen(data, N, t, behind), v: surroundingsView(data, N, pts, sun, new Float32Array(pts.pos.length / 3).fill(1), t, ENERGY_MATERIALS.length, behind) };
   };
   const whole = (r) => r.v.bins.reduce((a, b) => a + b.w, 0) + 0.5 * r.sky.long;
-  for (const id of ['glass-clear', 'tree-canopy']) {
+  for (const id of ['glass-clear', 'tree-canopy', 'tree-canopy-bare']) {
     const t = T(id), tau = t.tau[1], bi = t.mat[2], gi = t.mat[0];
     const brick = view(draw(wall(5.1, 2)), null, t), pane = draw(wall(5, 1)), before = view(pane, draw(wall(5.1, 2)), t), open = view(pane, draw(() => null), t);
     check(near(before.sky.short, brick.sky.short, 3e-3) && near(before.sky.long, brick.sky.long, 3e-3), `${id} before a wall: the sky seen (${before.sky.short.toFixed(3)}) is as with the wall alone (${brick.sky.short.toFixed(3)})`);
     check(near(open.sky.short, brick.sky.short + tau * (1 - brick.sky.short), 5e-3), `${id} in the open: the sky through it (${open.sky.short.toFixed(3)})`);
-    check(near(before.v.mats[bi], tau * brick.v.mats[bi], 3e-3) && near(before.v.mats[gi], brick.v.mats[gi], 3e-3), `${id} before a wall: the wall seen through it, not open ground`);
+    // The ground: of the strip between the two (0.1 m), only tau is seen.
+    const nearer = view(draw(wall(5, 2)), null, t);
+    check(near(before.v.mats[bi], tau * brick.v.mats[bi], 3e-3) && near(before.v.mats[gi], tau * brick.v.mats[gi] + (1 - tau) * nearer.v.mats[gi], 1e-3), `${id} before a wall: the wall seen through it, not open ground`);
     check(before.v.reflDir < open.v.reflDir + tau * brick.v.reflDir, `${id}: light off the wall comes through`);
     for (const r of [brick, before, open]) check(near(whole(r), 1, 1e-6), `${id}: sky and surfaces fill the view for long-wave (${whole(r)})`);
   }
