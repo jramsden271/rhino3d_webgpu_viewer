@@ -310,8 +310,8 @@ export function surroundingsGains(view, dnr, diffuse, ta = 20, tSky = null) {
 //   skyLong   the share of the sky seen by long-wave, 1 in the open
 // Each surface has the temperature of surfaceResponse's balance, never below the air's (how they cool
 // at night needs their past hours). The sky's long-wave is the weather file's, not divided by the
-// body's emissivity first as skyTemperature does. What is neither sky nor a surface counted (the share
-// of the light glass lets through) is at the air temperature.
+// body's emissivity first as skyTemperature does. Any of the view that is neither sky nor a surface is at
+// the air temperature.
 // Gives { mrt, direct, diffuse, reflected, warmth, sky }: the parts, °C, are shares of the MRT less the
 // air temperature, in proportion to what each adds to the balance (sky with what surfaces mirror of it),
 // so they add up to it exactly.

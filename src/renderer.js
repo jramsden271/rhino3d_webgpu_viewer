@@ -1438,8 +1438,9 @@ export class Renderer {
   }
 
   // tau: Float32Array with one entry per object, the share of sunlight it lets through (its energy
-  // material's), for the radiant temperature's sun test (surroundingsLit).
+  // material's), for the radiant temperature's sun test (surroundingsLit) and what is behind them (skyView).
   setObjectTransmittance(tau) {
+    this.objTau = tau;
     const bytes = Math.max(4, tau.byteLength);
     if (this.objTauBuf.size < bytes) {
       this.objTauBuf.destroy();
@@ -2589,67 +2590,83 @@ export class Renderer {
   // The world round eye, as skyview.js lays it out: the views of a cube round eye (the top and bottom,
   // and each side in an upper and a lower half) into a 3N x 2N texture, drawn with the pick pipeline so each
   // texel holds the world position of the surface it sees and its object + 1 (0 for the sky). Every
-  // visible mesh is drawn, trees and water included. Resolves to a new Float32Array (4 floats per
-  // texel), or null if the GPU rejected the work. Calls are queued, one after another.
+  // visible mesh is drawn, trees and water included. Resolves to { data, behind }, or null if the GPU
+  // rejected the work: data, a new Float32Array (4 floats per texel); behind, the same drawn without the
+  // objects that let light through (setObjectTransmittance), or null where none is seen. Calls are
+  // queued, one after another.
   skyView(eye, near, N, faces) {
     const run = async () => {
-      if (!this.batches.length) return new Float32Array(3 * N * 2 * N * 4);
-      const dev = this.device, U = GPUBufferUsage, RA = GPUTextureUsage.RENDER_ATTACHMENT;
-      if (this.skyN !== N) {
-        this.skyTex?.destroy(); this.skyDepth?.destroy(); this.skyRead?.destroy();
-        this.skyN = N;
-        this.skyTex = dev.createTexture({ size: [3 * N, 2 * N], format: 'rgba32float', usage: RA | GPUTextureUsage.COPY_SRC });
-        this.skyDepth = dev.createTexture({ size: [3 * N, 2 * N], format: DEPTH, usage: RA });
-        this.skyRead = dev.createBuffer({ size: 3 * N * 2 * N * 16, usage: U.MAP_READ | U.COPY_DST });
-        this.skyBufs ??= faces.map(() => dev.createBuffer({ size: FRAME_SIZE, usage: U.UNIFORM | U.COPY_DST }));
-      }
-      if (!this.skyBGs || this.skyFlagsBuf !== this.objFlagsBuf) {
-        this.skyFlagsBuf = this.objFlagsBuf;
-        this.skyBGs = this.skyBufs.map((buffer) => this.probeBindGroup(buffer));
-      }
-      // A half side face shows only its upper or lower half: clip y is moved so the horizon is the
-      // bottom or top edge.
-      const halfOf = (half) => {
-        const m = new Float64Array(16);
-        m[0] = 1; m[5] = 2; m[10] = 1; m[15] = 1; m[13] = -half;
-        return m;
-      };
-      const vps = faces.map((F) => {
-        const vp = M4.mul(M4.perspective(Math.PI / 2, 1, near), M4.lookAt(eye, V3.add(eye, F.f), F.up));
-        return F.half ? M4.mul(halfOf(F.half), vp) : vp;
-      });
-      vps.forEach((vp, i) => dev.queue.writeBuffer(this.skyBufs[i], 0, Float32Array.from(vp)));
-      const shown = this.batches.filter((b) => b.visible && b.kind === 'mesh');
-      dev.pushErrorScope('validation');
-      const enc = dev.createCommandEncoder();
-      const pass = enc.beginRenderPass({
-        colorAttachments: [{ view: this.skyTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
-        depthStencilAttachment: { view: this.skyDepth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
-      });
-      pass.setPipeline(this.pipes.pick);
-      faces.forEach((F, i) => {
-        pass.setViewport(...F.rect, 0, 1);
-        pass.setScissorRect(...F.rect);
-        pass.setBindGroup(0, this.skyBGs[i]);
-        this.cull(vps[i], true);
-        for (const b of shown) {
-          if (!this.seen(b)) continue;
-          pass.setVertexBuffer(0, b.gpu.pos); pass.setVertexBuffer(1, b.gpu.oid);
-          pass.setIndexBuffer(b.gpu.idx, 'uint32');
-          this.drawCells(pass, b);
-        }
-      });
-      pass.end();
-      enc.copyTextureToBuffer({ texture: this.skyTex }, { buffer: this.skyRead, bytesPerRow: 3 * N * 16 }, [3 * N, 2 * N]);
-      dev.queue.submit([enc.finish()]);
-      const failed = await dev.popErrorScope();
-      await this.skyRead.mapAsync(GPUMapMode.READ);
-      const out = failed ? null : new Float32Array(this.skyRead.getMappedRange()).slice();
-      this.skyRead.unmap();
-      return out;
+      if (!this.batches.length) return { data: new Float32Array(3 * N * 2 * N * 4), behind: null };
+      const data = await this.skyPass(eye, near, N, faces, this.objFlagsBuf), tau = this.objTau;
+      if (!data) return null;
+      let through = false;
+      if (tau?.some((t) => t > 0)) for (let k = 3; k < data.length && !through; k += 4) through = data[k] > 0.5 && tau[Math.round(data[k]) - 1] > 0;
+      if (!through) return { data, behind: null };
+      // Without them: as if hidden.
+      const flags = new Uint32Array(tau.length), dev = this.device;
+      for (let i = 0; i < flags.length; i++) flags[i] = tau[i] > 0 || (this.objectFlags?.[i] & 1) ? 1 : 0;
+      const buf = dev.createBuffer({ size: flags.byteLength, usage: GPUBufferUsage.STORAGE | GPUBufferUsage.COPY_DST });
+      dev.queue.writeBuffer(buf, 0, flags);
+      const behind = await this.skyPass(eye, near, N, faces, buf);
+      buf.destroy();
+      return behind && { data, behind };
     };
     this.skyQueue = (this.skyQueue || Promise.resolve()).then(run, run);
     return this.skyQueue;
+  }
+
+  // One drawing for skyView, leaving out the objects hidden in the buffer flags.
+  async skyPass(eye, near, N, faces, flags) {
+    const dev = this.device, U = GPUBufferUsage, RA = GPUTextureUsage.RENDER_ATTACHMENT;
+    if (this.skyN !== N) {
+      this.skyTex?.destroy(); this.skyDepth?.destroy(); this.skyRead?.destroy();
+      this.skyN = N;
+      this.skyTex = dev.createTexture({ size: [3 * N, 2 * N], format: 'rgba32float', usage: RA | GPUTextureUsage.COPY_SRC });
+      this.skyDepth = dev.createTexture({ size: [3 * N, 2 * N], format: DEPTH, usage: RA });
+      this.skyRead = dev.createBuffer({ size: 3 * N * 2 * N * 16, usage: U.MAP_READ | U.COPY_DST });
+      this.skyBufs ??= faces.map(() => dev.createBuffer({ size: FRAME_SIZE, usage: U.UNIFORM | U.COPY_DST }));
+    }
+    const groups = this.skyBufs.map((buffer) => this.probeBindGroup(buffer, flags));
+    // A half side face shows only its upper or lower half: clip y is moved so the horizon is the
+    // bottom or top edge.
+    const halfOf = (half) => {
+      const m = new Float64Array(16);
+      m[0] = 1; m[5] = 2; m[10] = 1; m[15] = 1; m[13] = -half;
+      return m;
+    };
+    const vps = faces.map((F) => {
+      const vp = M4.mul(M4.perspective(Math.PI / 2, 1, near), M4.lookAt(eye, V3.add(eye, F.f), F.up));
+      return F.half ? M4.mul(halfOf(F.half), vp) : vp;
+    });
+    vps.forEach((vp, i) => dev.queue.writeBuffer(this.skyBufs[i], 0, Float32Array.from(vp)));
+    const shown = this.batches.filter((b) => b.visible && b.kind === 'mesh');
+    dev.pushErrorScope('validation');
+    const enc = dev.createCommandEncoder();
+    const pass = enc.beginRenderPass({
+      colorAttachments: [{ view: this.skyTex.createView(), clearValue: { r: 0, g: 0, b: 0, a: 0 }, loadOp: 'clear', storeOp: 'store' }],
+      depthStencilAttachment: { view: this.skyDepth.createView(), depthClearValue: 0, depthLoadOp: 'clear', depthStoreOp: 'store' },
+    });
+    pass.setPipeline(this.pipes.pick);
+    faces.forEach((F, i) => {
+      pass.setViewport(...F.rect, 0, 1);
+      pass.setScissorRect(...F.rect);
+      pass.setBindGroup(0, groups[i]);
+      this.cull(vps[i], true);
+      for (const b of shown) {
+        if (!this.seen(b)) continue;
+        pass.setVertexBuffer(0, b.gpu.pos); pass.setVertexBuffer(1, b.gpu.oid);
+        pass.setIndexBuffer(b.gpu.idx, 'uint32');
+        this.drawCells(pass, b);
+      }
+    });
+    pass.end();
+    enc.copyTextureToBuffer({ texture: this.skyTex }, { buffer: this.skyRead, bytesPerRow: 3 * N * 16 }, [3 * N, 2 * N]);
+    dev.queue.submit([enc.finish()]);
+    const failed = await dev.popErrorScope();
+    await this.skyRead.mapAsync(GPUMapMode.READ);
+    const out = failed ? null : new Float32Array(this.skyRead.getMappedRange()).slice();
+    this.skyRead.unmap();
+    return out;
   }
 
   // The wind results (wind.js) drawn while each frame's s.windMap is set: a grid of points (pos,
@@ -2683,11 +2700,12 @@ export class Renderer {
 
   // The screen-sized textures are not bound (the pick pipeline reads neither): a resize destroys
   // them, and a bind group still holding one made every probe fail, leaving the walker with a stale map.
-  probeBindGroup(buffer) {
+  // flags: the objects' flags to go by.
+  probeBindGroup(buffer, flags = this.objFlagsBuf) {
     const none = this.noGbuf.createView();
     return this.device.createBindGroup({ layout: this.frameLayout, entries: [
       { binding: 0, resource: { buffer } }, { binding: 1, resource: this.shadowView }, { binding: 2, resource: this.shadowCmp },
-      { binding: 3, resource: none }, { binding: 4, resource: { buffer: this.objFlagsBuf } },
+      { binding: 3, resource: none }, { binding: 4, resource: { buffer: flags } },
       { binding: 5, resource: this.lampShadowView }, { binding: 6, resource: none }] });
   }
 

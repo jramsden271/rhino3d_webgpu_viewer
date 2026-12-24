@@ -28,6 +28,7 @@ it is mostly about the sun, and it can be tens of degrees above the air temperat
 | Light reflected more than once | No | |
 | Mirror-like reflections, such as sun off glass | No | [#29](https://github.com/jramsden271/rhino3d_webgpu_viewer/issues/29) |
 | Sun through glass and tree canopies | Yes | By the material's solar transmittance |
+| What is behind glass and tree canopies | Yes, one layer | Drawn a second time without them |
 | Long-wave from the sky | Yes | From the weather file's horizontal infrared radiation |
 | Long-wave from surfaces warmed by the sun and sky at that moment | Yes | A steady heat balance for each material |
 | Long-wave from heat stored earlier, and surfaces cooler than the air | No | [#28](https://github.com/jramsden271/rhino3d_webgpu_viewer/issues/28) |
@@ -68,8 +69,9 @@ L = 0.5 × s_long × IR  +  Σ w × [ ε × σ × T_surface⁴ + (1 − ε) × (
 ```
 
 - The first term is the sky, using the weather file's infrared directly. `s_long` is the share of the sky seen.
-- The second is each surface seen: what it gives off at its own temperature (part 4), and what it mirrors.
-- The rest is the share of light that glass lets through, which is taken to be at the air temperature.
+- The second is each surface seen: what it gives off at its own temperature (part 4), and what it mirrors. Here `w` is the
+  share of the view times 1 − the long-wave transmittance, so a window counts in full and a canopy but for its gaps.
+- Sky and surfaces fill the view, so the rest is normally nothing.
 
 Surfaces of the same material are grouped by how much sun and sky they face (up to 128 groups a material), and each
 group has its own temperature, never below the air's. If the file has no infrared, the sky is as warm as the air.
@@ -121,7 +123,7 @@ E_sky = 0.5 × DHI × s
 `s` is the share of the sky's light the person sees, 1 in the open. The view all round the person is drawn
 onto a cube of 256 × 256 texels a face. Each block of 4 × 4 texels of sky counts by its size (solid angle) and by how bright
 that part of the sky is in Perez's all-weather sky [4]. Sky seen through glass or a canopy counts by its
-transmittance. The total from an open sky is always SolarCal's 0.5 × `DHI`: Perez's sky only changes how it is shared out.
+transmittance, if nothing else is behind it (see [Behind glass and trees](#behind-glass-and-trees)). The total from an open sky is always SolarCal's 0.5 × `DHI`: Perez's sky only changes how it is shared out.
 
 ### 3. Reflected light
 
@@ -133,7 +135,8 @@ E_reflected = Σ  w × ρ × ( DNI × cosθ × lit  +  DHI × (1 + n_z) / 2 )
 
 The sum is over every texel that sees a surface, above and below the horizon:
 
-- `w`: the texel's share of the whole sphere round the person, times 1 − transmittance;
+- `w`: the texel's share of the whole sphere round the person (for a surface seen through glass or a canopy, times its
+  transmittance);
 - `ρ`: the material's solar reflectance;
 - `cosθ`: how square the surface faces the sun, and `lit`: how much of the sun reaches it (0–1), from a
   depth map drawn from the sun, tested once for each 2 × 2 texels;
@@ -143,6 +146,18 @@ Averaging over the sphere treats the body as a small sphere for this part, not a
 Where nothing is drawn below the horizon, open level ground in the sun is assumed, made of the material
 straight below the person. In the open this gives the same as SolarCal's ground reflection,
 0.5 × `ρ` × (`DNI` × sin(sun height) + `DHI`).
+
+### Behind glass and trees
+
+Added on 24 December 2026 ([#31](https://github.com/jramsden271/rhino3d_webgpu_viewer/issues/31)). Where the person sees something that lets
+light through, the view is drawn again without any such objects, to find what is behind:
+
+- **a surface**, such as the wall behind a window: its reflected light comes through by the solar transmittance, and its
+  warmth by the long-wave transmittance (none through glass). It is tested for sun itself, allowing for the glass;
+- **nothing, above the horizon**: the sky comes through, by the same shares;
+- **nothing, below it**: sunlit open ground, as anywhere nothing is drawn.
+
+However many see-through objects are in the way, only the nearest one's transmittance counts.
 
 ### 4. Warm surfaces
 
@@ -239,6 +254,7 @@ rather than on one ground reflectance and a surface temperature you supply; the 
 - Open ground gives SolarCal's own reflection.
 - The full balance gives the air temperature when everything is at the air temperature, the right fourth-power average of half
   ground and half sky, and parts that add up to the total.
+- Glass or a canopy before a wall shows the same sky as the wall alone, and a glass roof in the open the same as before.
 - The sky view weights match exact answers for simple shapes (`tools/test-skyview.js`).
 
 **Not checked:** the whole MRT against measurements, or against another outdoor model such as SOLWEIG [13].
@@ -293,10 +309,10 @@ Roughly in order of how much they matter. The sizes given are our own estimates 
 9. **The canopy transmittance may be too high.** The library uses 10% for deciduous trees, and its note
    gives 5–15%, citing Konarska et al. [11]. That study found 1.3–5.3% of the direct sun through trees in leaf, and 40–52%
    through bare ones. There is also no leaf-off setting for winter.
-10. **Windows count as sky.** Only the nearest surface in each direction is known. Clear glass above the horizon therefore passes 77%
-    of the sky's light, even with a room behind it. Beside a glazed façade that adds
-    skylight that isn't there. Below the horizon, the same share counts as sunlit open ground.
-    A canopy in front of a building does the same, with its 10%.
+10. **Only one layer of glass or canopy counts.** Windows no longer count as sky where something is behind them (#31). But the sky
+    seen through two panes, or a tree behind a window, is cut by the nearest one only. So a building modelled as an empty
+    glass box, or one solid object given a glass material, still lets 77% of the sky's light through. Give such buildings floors or
+    inner walls, or a material that isn't see-through, if that matters.
 11. **One point stands for the whole body.** Someone with only their head and shoulders in sun is either in sun or in shade.
 12. **Materials are typical values by layer**, not measurements. Colour, age, dirt and wetness all change them,
     and the default is unfinished concrete.
@@ -320,9 +336,8 @@ Roughly in order of how much they matter. The sizes given are our own estimates 
 ## Worth doing next
 
 1. Decide the canopy transmittance, and add a leaf-off option (gap 9).
-2. Stop windows counting as sky where something is behind them (gap 10).
-3. Compare a few simple cases with SOLWEIG or published six-direction measurements.
-4. Surfaces with memory (#28), which also removes the need for the 13.66.
+2. Compare a few simple cases with SOLWEIG or published six-direction measurements.
+3. Surfaces with memory (#28), which also removes the need for the 13.66.
 
 ## References
 

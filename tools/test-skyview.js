@@ -1,7 +1,7 @@
 // Checks src/skyview.js: the texel weights, the texel looked up for a direction, the two sky
 // factors for skies with known answers, and the surroundings on level ground:  node tools/test-skyview.js
 
-const { skyTexels, skyTexelAt, skyViewFactors, skyViewPoint, surroundingPoints, surroundingsView, skyBlocks, skySeen, skyLightSeen } = require('../src/skyview.js');
+const { skyTexels, skyTexelAt, skyViewFactors, skyViewPoint, surroundingLayers, surroundingPoints, surroundingsView, skyBlocks, skySeen, skyLightSeen } = require('../src/skyview.js');
 const { openGroundView, radiantBalance, surfaceResponse } = require('../src/utci.js');
 const { energyMaterial, ENERGY_MATERIALS } = require('../src/energymaterials.js');
 const { perezSky } = require('../src/exposure.js');
@@ -110,6 +110,47 @@ for (const N of [64, 128]) {
   const hi = 75, sh = [0, Math.cos((hi * Math.PI) / 180), Math.sin((hi * Math.PI) / 180)];
   const bright2 = perezSky(B.patches, sh, ((90 - hi) * Math.PI) / 180, 800, 100, 180);
   check(skyLightSeen(none, N, bright2) < skyLightSeen(none, N, bright), `sun behind the canopy: less of the skylight than with it in the open ring (${skyLightSeen(none, N, bright2).toFixed(3)})`);
+}
+
+// What is behind glass and tree canopies: objects 0 grass ground, 1 glass or a canopy, 2 a brick wall.
+{
+  const N = 64, { dirs, solidW } = skyTexels(N), n = dirs.length / 3, eye = [0, 0, 1.5], sun = [0, -0.6, 0.8]; // the sun is south
+  // front(d), back(d): the object seen that way and how far off, or null for the sky; the ground below.
+  const draw = (see) => {
+    const D = new Float32Array(n * 4);
+    for (let k = 0; k < n; k++) {
+      const d = [dirs[k * 3], dirs[k * 3 + 1], dirs[k * 3 + 2]], g = d[2] < 0 ? [-eye[2] / d[2], 0] : null, s = see(d), h = s && g ? (s[0] < g[0] ? s : g) : s || g;
+      if (h) D.set([eye[0] + d[0] * h[0], eye[1] + d[1] * h[0], eye[2] + d[2] * h[0], h[1] + 1], k * 4);
+    }
+    return D;
+  };
+  // An upright plane y = at, 30 m wide and 20 m high; and a flat one 4 m up, 20 m square.
+  const wall = (at, o) => (d) => { if (d[1] <= 0) return null; const t = at / d[1]; return Math.abs(t * d[0]) < 15 && eye[2] + t * d[2] < 20 && eye[2] + t * d[2] > 0 ? [t, o] : null; };
+  const roof = (o) => (d) => { if (d[2] <= 0) return null; const t = 2.5 / d[2]; return Math.abs(t * d[0]) < 10 && Math.abs(t * d[1]) < 10 ? [t, o] : null; };
+  const T = (id) => {
+    const ids = ['grass', id, 'brick-red'], t = { mat: new Int16Array(3) };
+    for (const k of ['rho', 'tau', 'tauLong', 'eps', 'a', 'b']) t[k] = Float32Array.from(ids, (i) => surfaceResponse(energyMaterial(i))[k]);
+    ids.forEach((i, j) => { t.mat[j] = ENERGY_MATERIALS.findIndex((m) => m.id === i); });
+    t.byMat = ENERGY_MATERIALS.map(surfaceResponse);
+    return t;
+  };
+  const view = (data, behind, t) => {
+    const pts = surroundingLayers(data, behind, N, eye, t.tau);
+    return { sky: skySeen(data, N, t, behind), v: surroundingsView(data, N, pts, sun, new Float32Array(pts.pos.length / 3).fill(1), t, ENERGY_MATERIALS.length, behind) };
+  };
+  const whole = (r) => r.v.bins.reduce((a, b) => a + b.w, 0) + 0.5 * r.sky.long;
+  for (const id of ['glass-clear', 'tree-canopy']) {
+    const t = T(id), tau = t.tau[1], bi = t.mat[2], gi = t.mat[0];
+    const brick = view(draw(wall(5.1, 2)), null, t), pane = draw(wall(5, 1)), before = view(pane, draw(wall(5.1, 2)), t), open = view(pane, draw(() => null), t);
+    check(near(before.sky.short, brick.sky.short, 3e-3) && near(before.sky.long, brick.sky.long, 3e-3), `${id} before a wall: the sky seen (${before.sky.short.toFixed(3)}) is as with the wall alone (${brick.sky.short.toFixed(3)})`);
+    check(near(open.sky.short, brick.sky.short + tau * (1 - brick.sky.short), 5e-3), `${id} in the open: the sky through it (${open.sky.short.toFixed(3)})`);
+    check(near(before.v.mats[bi], tau * brick.v.mats[bi], 3e-3) && near(before.v.mats[gi], brick.v.mats[gi], 3e-3), `${id} before a wall: the wall seen through it, not open ground`);
+    check(before.v.reflDir < open.v.reflDir + tau * brick.v.reflDir, `${id}: light off the wall comes through`);
+    for (const r of [brick, before, open]) check(near(whole(r), 1, 1e-6), `${id}: sky and surfaces fill the view for long-wave (${whole(r)})`);
+  }
+  // A glass roof in the open: the sky through it as before, whether or not nothing is found behind it.
+  const t = T('glass-clear'), over = draw(roof(1)), a = view(over, draw(() => null), t), b = view(over, null, t);
+  check(near(a.sky.short, b.sky.short, 1e-12) && near(a.v.reflDir, b.v.reflDir, 1e-12) && a.sky.short > 0.8, `a glass roof in the open: ${a.sky.short.toFixed(3)} of the sky`);
 }
 
 const near2 = (p, q) => near(p[0], q[0], 1e-12) && near(p[1], q[1], 1e-12);

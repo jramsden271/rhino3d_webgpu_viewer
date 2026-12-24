@@ -76,3 +76,17 @@ Checked so far: the Node tests, and three people in the demo model in a browser,
 - [ ] With a real weather file, compare **Parts added** with Ladybug's Outdoor Solar MRT, in the open.
 - [ ] Walk about with the widget open: as smooth as before.
 - [ ] Place a person and don't move the mouse: the reading appears by itself.
+
+### Radiant temperature: what is behind glass and trees (#31)
+
+A window with something behind it no longer counts as sky. Where the person sees glass or a tree canopy, the view is drawn a
+second time without them. The light that glass reflects, and its warmth, now count for the whole pane.
+
+Checked so far: the Node tests, and `glass-test.3dm` (from `node tools/make-glass-test.js`) in a browser, before and after. By
+the glazed façade the sky seen fell from 90% to 58%; by the glass screen and under the glass roof it changed by under 1%.
+
+- [ ] `glass-test.3dm`: a person at each red cross. Sky seen, in Thermal comfort's details, is about 58, 88, 84 and 69%.
+- [ ] At the façade, change the Glass layer's energy material to one that isn't glass: Sky seen stays about the same.
+- [ ] A real building with glazing and some interior, and one without. Is the result believable for the empty one?
+- [ ] Walk past trees and glass with the widget open: still smooth, on a big model too? The view is drawn twice there.
+- [ ] Sky view widget: unchanged (it treats glass and trees as solid).

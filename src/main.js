@@ -30,7 +30,7 @@ import { createWindTool } from './wind.js';
 import { createMeasureTool } from './measure.js';
 import { createSelectionTool } from './selection.js';
 import { createHover } from './hover.js';
-import { drawSkyView, skyBlocks, skyFaces, skyLightSeen, skySeen, skyViewFactors, skyViewPoint, surroundingPoints, surroundingsView } from './skyview.js';
+import { drawSkyView, skyBlocks, skyFaces, skyLightSeen, skySeen, skyViewFactors, skyViewPoint, surroundingLayers, surroundingsView } from './skyview.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('gfx');
@@ -1469,6 +1469,9 @@ function buildSurfaceTable() {
     T.mat[i] = materialIndex.get(m.id);
   });
   T.byMat = ENERGY_MATERIALS.map(surfaceResponseOf);
+  // seeVer changes with which objects let light through, on which what is seen behind them depends.
+  const was = surfaceTable, same = was?.tau.length === n && was.tau.every((t, i) => t > 0 === T.tau[i] > 0);
+  T.seeVer = (was?.seeVer || 0) + (same ? 0 : 1);
   surfaceTable = T;
   renderer.setObjectTransmittance(T.tau);
 }
@@ -6200,7 +6203,7 @@ function comfortFor(w, a, sl, sv, su) {
 // with it until what objects are made of changes.
 function skyOf(sv) {
   const ver = surfaceTable?.ver || 0;
-  if (sv.seenSky?.ver !== ver) sv.seenSky = { ver, ...skySeen(sv.data, SKY_N, surfaceTable) };
+  if (sv.seenSky?.ver !== ver) sv.seenSky = { ver, ...skySeen(sv.data, SKY_N, surfaceTable, sv.behind) };
   return sv.seenSky;
 }
 // How bright each block of the sky is (skyview.js's skyBlocks) in a Perez sky, for the sun at pos and
@@ -6440,9 +6443,10 @@ function bindMrtPanel() {
 
 const SKY_N = 256; // texels across each face of the cube drawn round the camera
 const SKY_FACES = skyFaces(SKY_N);
-// skyView: null (no model, or not worked out yet) or { key, eye, data (what each texel sees), svf, sky }.
+// skyView: null (no model, or not worked out yet) or { key, eye, data (what each texel sees), behind
+// (the same past glass and tree canopies, or null), svf, sky }.
 let skyView = null, skyViewBusy = false, skyViewAt = 0, skyViewLater = 0;
-const skyViewKey = (eye) => eye.map((v) => v.toFixed(4)).concat(modelKey('objects', 'visibility')).join('|');
+const skyViewKey = (eye) => eye.map((v) => v.toFixed(4)).concat(modelKey('objects', 'visibility'), surfaceTable?.seeVer || 0).join('|');
 
 function checkSkyView() {
   const a = analysisPoint();
@@ -6459,9 +6463,9 @@ function checkSkyView() {
   skyViewAt = now;
   skyViewBusy = true;
   const eye = a.eye, m = model;
-  renderer.skyView(eye, 0.05 / (METRES_PER_UNIT[m.units] || 1), SKY_N, SKY_FACES).then((data) => {
-    if (model !== m || !data) return;
-    const v = { key, eye, data, ...skyViewFactors(data, SKY_N) };
+  renderer.skyView(eye, 0.05 / (METRES_PER_UNIT[m.units] || 1), SKY_N, SKY_FACES).then((got) => {
+    if (model !== m || !got) return;
+    const v = { key, eye, ...got, ...skyViewFactors(got.data, SKY_N) };
     if (who !== subject.id) { resultsOf(who).skyView = v; return; }
     skyView = v;
     syncSkyViewPanel();
@@ -6485,14 +6489,14 @@ function checkSurroundings() {
   if (surrBusy || key === surroundings?.key || key === surrFailed) return;
   surrBusy = true;
   const V = skyView, m = model;
-  V.pts ??= surroundingPoints(V.data, SKY_N, V.eye);
+  V.pts ??= surroundingLayers(V.data, V.behind, SKY_N, V.eye, surfaceTable?.tau);
   const lit = up ? renderer.surroundingsLit(V.pts, sun, 0.1 / (METRES_PER_UNIT[m.units] || 1)) : Promise.resolve(null);
   lit.then((l) => {
     if (up && !l) surrFailed = key;
     // Kept even if the camera has moved on meanwhile (as it does all the time while walking): it is
     // a moment old, and the next one starts at once.
     if (model !== m || (up && !l)) return;
-    const r = { key, view: surroundingsView(V.data, SKY_N, V.pts, sun, l, surfaceTable, ENERGY_MATERIALS.length) };
+    const r = { key, view: surroundingsView(V.data, SKY_N, V.pts, sun, l, surfaceTable, ENERGY_MATERIALS.length, V.behind) };
     if (who !== subject.id) { resultsOf(who).surroundings = r; return; }
     surroundings = r;
     syncComfortPanel();
@@ -6523,14 +6527,14 @@ function schedulePeopleColours() {
 function skyViewOf(eye) {
   const m = model, key = skyViewKey(eye);
   return renderer.skyView(eye, 0.05 / (METRES_PER_UNIT[m.units] || 1), SKY_N, SKY_FACES)
-    .then((data) => (model === m && data ? { key, eye, data, ...skyViewFactors(data, SKY_N) } : null));
+    .then((got) => (model === m && got ? { key, eye, ...got, ...skyViewFactors(got.data, SKY_N) } : null));
 }
 // The surroundings seen in the sky view V, as checkSurroundings keeps them; null if they could not be.
 function surroundingsOf(V) {
   const m = model, sun = sunKey(), up = sun[2] > -1, key = surroundingsKey(V);
-  V.pts ??= surroundingPoints(V.data, SKY_N, V.eye);
+  V.pts ??= surroundingLayers(V.data, V.behind, SKY_N, V.eye, surfaceTable?.tau);
   const lit = up ? renderer.surroundingsLit(V.pts, sun, 0.1 / (METRES_PER_UNIT[m.units] || 1)) : Promise.resolve(null);
-  return lit.then((l) => (model !== m || (up && !l) ? null : { key, view: surroundingsView(V.data, SKY_N, V.pts, sun, l, surfaceTable, ENERGY_MATERIALS.length) }));
+  return lit.then((l) => (model !== m || (up && !l) ? null : { key, view: surroundingsView(V.data, SKY_N, V.pts, sun, l, surfaceTable, ENERGY_MATERIALS.length, V.behind) }));
 }
 async function colourPeopleOnce() {
   const e = site.epw, seen = new Set();

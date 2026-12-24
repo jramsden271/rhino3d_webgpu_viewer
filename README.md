@@ -953,7 +953,9 @@ here even though you can walk through them; glass counts as opaque. It reads:
   **Glass and tree canopies** let some sun through, by their energy material's solar
   transmittance: the sun on the person is cut to that share (the details say what it comes
   through), as is the sun on the surfaces they shade, and the sky beyond them counts by that share
-  too, for the cold sky only through canopies (glass does not pass long-wave radiation). On the way
+  too, for the cold sky only through canopies (glass does not pass long-wave radiation). Where there is
+  something behind them, such as the wall or room behind a window, that is what is seen through them,
+  not the sky: the view is drawn a second time without what lets light through. On the way
   to the sun each object counts once, however many of its faces the ray crosses; for the surfaces
   seen, only the nearest such surface between them and the sun counts. The Sky view widget's own
   figures, and Sun exposure, still treat them as solid.
@@ -1236,6 +1238,7 @@ of your own, and the last three also need `vendor/`. Behaviour in the browser is
 | `node tools/test-figure.js` | Checks the walking figure's poses: the same mesh in every pose, feet on the ground, stride, run, breathing |
 | `node tools/test-strays.js` | Checks which objects are taken for stray geometry |
 | `node tools/test-hatch.js [file.3dm]` | Checks how hatches are filled (boundaries, holes, islands); with a file, reads its hatches as the viewer does and reports how many filled and how long it took |
+| `node tools/make-glass-test.js` | Writes `samples/glass-test.3dm`: a glazed façade, a glass screen, a glass roof and a tree by a building, for checking what is seen through glass and trees |
 | `node tools/make-tree-test.js` | Writes `samples/tree-test.3dm`: floating canopies on sloping ground (one at an overhang) and flat tree symbols, for checking magic trees |
 | `node tools/test-wind.js` | Checks the wind grid round a model, the inlet profile, the solid cells and the results map |
 | `node tools/test-skyview.js` | Checks the sky view factors against skies with known answers, the surroundings on level ground, and the fisheye layout |
