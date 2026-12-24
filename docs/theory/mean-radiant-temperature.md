@@ -279,6 +279,21 @@ chats searched says where they came from, so the original source can't be shown.
 With the materials as they are now, aged asphalt comes out 30–35 °C above the air in strong summer sun and concrete
 paving 19–22 °C, before any loss to the sky. That is at or a little above the top of the Davis range for asphalt.
 
+## Accepted limitation: one layer of glass
+
+Decided on 24 December 2026: this is acceptable for what the tool is for, and there is no plan to change it.
+
+Where the person looks through more than one see-through object, only the nearest counts. The sky seen through two panes, or
+through a window with a tree behind it, is cut by the first one alone. In practice this matters for buildings modelled without
+an inside:
+
+- an **empty glass box** lets 77% of the sky's light through from one side to the other;
+- so does **one solid block with a glass material**, such as a massing model on a glass layer.
+
+Beside such a building, the person gets too much skylight. To avoid it, give the building floors or inner walls, or give a
+massing block a material that isn't see-through. The sun on the person is not affected: its ray is cut by every
+see-through object it crosses, once for each.
+
 ## Known gaps
 
 Roughly in order of how much they matter. The sizes given are our own estimates from the formulas, not measurements.
@@ -306,13 +321,24 @@ Roughly in order of how much they matter. The sizes given are our own estimates 
 
 ### In the materials and geometry
 
-9. **The canopy transmittance may be too high.** The library uses 10% for deciduous trees, and its note
-   gives 5–15%, citing Konarska et al. [11]. That study found 1.3–5.3% of the direct sun through trees in leaf, and 40–52%
-   through bare ones. There is also no leaf-off setting for winter.
-10. **Only one layer of glass or canopy counts.** Windows no longer count as sky where something is behind them (#31). But the sky
-    seen through two panes, or a tree behind a window, is cut by the nearest one only. So a building modelled as an empty
-    glass box, or one solid object given a glass material, still lets 77% of the sky's light through. Give such buildings floors or
-    inner walls, or a material that isn't see-through, if that matters.
+9. **The canopy transmittance is too high, and there is no leaf-off setting** ([#32](https://github.com/jramsden271/rhino3d_webgpu_viewer/issues/32)).
+    The library uses 10% for deciduous trees and 5% for conifers. Its note gives 5–15%, citing Konarska et al. [11]. They
+    measured, on clear days in Gothenburg:
+
+    | Tree | Direct sun, in leaf | Direct sun, bare | All light, in leaf | All light, bare |
+    | --- | --- | --- | --- | --- |
+    | Horse chestnut | 1.7% | 51.9% | 9.8% | 57.4% |
+    | Small-leaved lime | 1.3% | 50.8% | 8.4% | 54.2% |
+    | Silver birch | 3.6% | 51.1% | 14.5% | 59.0% |
+    | Cherry | 5.3% | 40.2% | 13.9% | 48.0% |
+    | Black pine | 5.1% | – | 12.2% | – |
+
+    The 5–15% looks like the figures for all light, which include skylight coming in round the crown. The viewer works out
+    skylight separately, so the direct figures are the ones to use: 3% on average for the four deciduous trees in leaf, 49%
+    bare, and 5% for the pine. SOLWEIG uses 3% [19]. An older table gives more, such as 7–22% for lime in summer and 46–70% in winter,
+    without saying which light it means [20]. By our estimate, going from 10% to 3% lowers the MRT under a large tree in strong sun by about 1.5 °C and the UTCI by under 0.5 °C.
+10. **Only one layer of glass or canopy counts**: accepted, see [above](#accepted-limitation-one-layer-of-glass). Windows with
+    something behind them no longer count as sky (#31).
 11. **One point stands for the whole body.** Someone with only their head and shoulders in sun is either in sun or in shade.
 12. **Materials are typical values by layer**, not measurements. Colour, age, dirt and wetness all change them,
     and the default is unfinished concrete.
@@ -360,7 +386,9 @@ What was looked at for this document is marked: **(a)** the source's own text, d
     heating energy use. *Thermal Performance of the Exterior Envelopes of Buildings VII*, ASHRAE.
     <https://web.ornl.gov/sci/buildings/conf-archive/1998%20B7%20papers/003_Akbari.pdf> **(b)**
 11. Konarska, J., Lindberg, F., Larsson, A., Thorsson, S. and Holmer, B. (2014). Transmissivity of solar radiation
-    through crowns of single urban trees: application for outdoor thermal comfort modelling. *Theoretical and Applied Climatology* 117, 363–376. **(b)**
+    through crowns of single urban trees: application for outdoor thermal comfort modelling. *Theoretical and Applied Climatology* 117, 363–376. The table was read in the
+    authors' summary in *Urban Climate News* 46 (December 2012), <https://urban-climate.org/wp-content/uploads/2023/02/IAUC046.pdf> **(a)**;
+    the journal paper itself, only as an abstract **(b)**
 12. Grimmond, C. S. B. and Oke, T. R. (1995). Comparison of heat fluxes from summertime observations in the
     suburbs of four North American cities. **(b)** The code says only "Grimmond and Oke", so this paper is a likely match, not a certain one.
 13. Lindberg, F., Holmer, B. and Thorsson, S. (2008). SOLWEIG 1.0: modelling spatial variations of 3D radiant fluxes and
@@ -380,6 +408,9 @@ What was looked at for this document is marked: **(a)** the source's own text, d
     <https://doi.org/10.1016/j.landurbplan.2017.09.030> **(a)** Not used in the method.
 18. ISO 6946, *Building components and building elements: thermal resistance and thermal transmittance*. **(c)** The 0.04 was seen
     on a manufacturer's page, not in the standard.
+19. UMEP manual, *Outdoor Thermal Comfort: SOLWEIG*. <https://umep-docs.readthedocs.io/en/latest/processor/Outdoor%20Thermal%20Comfort%20SOLWEIG.html> **(a)** Not used in the method.
+20. Erell et al. (2011), as tabulated in a doctoral dissertation on tree shading in Szeged, University of Szeged.
+    <https://doktori.bibl.u-szeged.hu/id/eprint/4212/1/PDF%20(disszert%C3%A1ci%C3%B3).pdf> **(b)** Read in the dissertation, not the original. Not used in the method.
 
 ## Where it is in the code
 

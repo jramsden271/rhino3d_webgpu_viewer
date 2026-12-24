@@ -87,6 +87,7 @@ the glazed façade the sky seen fell from 90% to 58%; by the glass screen and un
 
 - [ ] `glass-test.3dm`: a person at each red cross. Sky seen, in Thermal comfort's details, is about 58, 88, 84 and 69%.
 - [ ] At the façade, change the Glass layer's energy material to one that isn't glass: Sky seen stays about the same.
-- [ ] A real building with glazing and some interior, and one without. Is the result believable for the empty one?
+- [ ] A real building with glazing and some interior, and one without. (Too much skylight by an empty
+      one is a known limitation, accepted.)
 - [ ] Walk past trees and glass with the widget open: still smooth, on a big model too? The view is drawn twice there.
 - [ ] Sky view widget: unchanged (it treats glass and trees as solid).

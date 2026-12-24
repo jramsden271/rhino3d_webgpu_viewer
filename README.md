@@ -955,7 +955,10 @@ here even though you can walk through them; glass counts as opaque. It reads:
   through), as is the sun on the surfaces they shade, and the sky beyond them counts by that share
   too, for the cold sky only through canopies (glass does not pass long-wave radiation). Where there is
   something behind them, such as the wall or room behind a window, that is what is seen through them,
-  not the sky: the view is drawn a second time without what lets light through. On the way
+  not the sky: the view is drawn a second time without what lets light through. **Known limitation:** only
+  the nearest see-through object in each direction counts for what is seen through it, so a building
+  modelled as an empty glass box, or as one solid block with a glass material, lets 77% of the sky's light
+  through. Give it floors or inner walls, or a material that isn't see-through, if that matters. On the way
   to the sun each object counts once, however many of its faces the ray crosses; for the surfaces
   seen, only the nearest such surface between them and the sun counts. The Sky view widget's own
   figures, and Sun exposure, still treat them as solid.
