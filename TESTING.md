@@ -105,3 +105,28 @@ temperature 41.0 to 39.5 °C, UTCI 26.1 to 25.7 °C. With the bare tree there, 4
 - [ ] Undo puts it back, and the choice is still there after reloading.
 - [ ] Trees made by the Vegetation magic material: changing the layer they were drawn on changes them.
 - [ ] A winter date with a real weather file, leaves and bare: is the difference believable?
+
+### Widgets: left dock, floating and docking
+
+Every widget can be docked at the right or left, or float. Drag it by its title bar, or right-click the title bar. The object's
+and person's cards still open hooked to what they are about, and can now be docked too. See "Where widgets go" in the README.
+
+Checked so far: the Node tests, and the demo model in a browser with a mouse and with simulated touch: undock, dock, reorder,
+resize, minimise, reset, reload, a narrow window, and a layout saved by the version before. The view itself hardly draws there, so
+how it feels over a moving model has not been seen.
+
+- [ ] Your own layout from before is still there: the order, what is minimised or locked, and the right dock's width.
+- [ ] Drag a widget out, and into the left dock. Is it clear where it will land, and does it dock when you didn't mean it to?
+      The distances are `LEAVE`, `STRIP` and `PUSH` at the top of `src/widgets.js`.
+- [ ] Hold `Alt` over a dock: it stays floating. (Does the browser's own menu get in the way when you let go?)
+- [ ] Widgets in both docks on a laptop screen: is enough of the view left?
+- [ ] Fill the left dock: the older widgets minimise, and it stays clear of the top bar and the compass.
+- [ ] Orbit with an object selected, then a person: the card follows as before.
+- [ ] Float the object's card, then select something else without closing it: it stays where you put it. After `Esc`, the next opens hooked.
+- [ ] Dock the object's card and click round the model. Do the other widgets move about too much?
+- [ ] Double-click a layer with Layers docked left, right and floating: the material window opens beside it.
+- [ ] Walk and Drive with widgets in the left dock and floating.
+- [ ] Resize a floating Layers and a floating Sun exposure, by the sides, bottom and corners.
+- [ ] Results widgets (CFD map, streamlines) with a long legend, floating and in the left dock.
+- [ ] A tablet, by touch: undock and dock. On a phone: one stack, as before.
+- [ ] Dark theme: the outlines and the line while dragging can be seen.

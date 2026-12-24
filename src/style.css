@@ -126,8 +126,26 @@ kbd { padding: 0 5px; border: 1px solid var(--border); border-bottom-width: 2px;
 .sep { width: 1px; align-self: stretch; margin: 4px 4px; background: var(--border); flex: none; }
 
 .side { position: absolute; top: 12px; right: 12px; bottom: 70px; width: min(var(--side-width, 300px), calc(100vw - 24px)); display: flex; flex-direction: column; gap: 10px; pointer-events: none; }
+/* The left dock, clear of the top bar and the compass. */
+.side.left { left: 12px; right: auto; top: 66px; bottom: 94px; }
 .side.at-edge .panel, .side.at-edge .panel * { cursor: ew-resize; }
 .side.at-edge .panel::before { content: ''; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--accent); z-index: 1; }
+.side.left.at-edge .panel::before { left: auto; right: 0; }
+/* Floating widgets, and the cards beside objects and people: one layer, over the docks and the bars,
+   under windows and menus. widgets.js orders them within it. */
+.floats { position: absolute; inset: 0; z-index: 4; pointer-events: none; }
+.floats > .panel:not(.hooked) { position: absolute; max-width: calc(100vw - 16px); max-height: calc(100vh - 16px); box-shadow: 0 8px 24px rgba(0, 0, 0, 0.24); }
+.floats > .panel.at-edge[data-edge], .floats > .panel.at-edge[data-edge] * { cursor: ew-resize; }
+.floats > .panel.at-edge[data-edge="b"], .floats > .panel.at-edge[data-edge="b"] * { cursor: ns-resize; }
+.floats > .panel.at-edge[data-edge="bl"], .floats > .panel.at-edge[data-edge="bl"] * { cursor: nesw-resize; }
+.floats > .panel.at-edge[data-edge="br"], .floats > .panel.at-edge[data-edge="br"] * { cursor: nwse-resize; }
+/* Dragging a widget: where the empty docks are, and where it would go. */
+.dock-zone { position: absolute; border: 1.5px dashed color-mix(in srgb, var(--accent) 60%, transparent); border-radius: var(--radius); background: color-mix(in srgb, var(--accent) 8%, transparent); }
+.dock-zone.on { border-style: solid; border-color: var(--accent); background: color-mix(in srgb, var(--accent) 20%, transparent); }
+.dock-line { position: absolute; z-index: 100000; height: 3px; border-radius: 2px; background: var(--accent); }
+.dock-zone[hidden], .dock-line[hidden] { display: none; }
+body.moving-widget, body.moving-widget * { cursor: grabbing !important; }
+.floats > .panel.docking { opacity: 0.8; }
 .panel { position: relative; display: flex; flex-direction: column; overflow: hidden; pointer-events: auto; }
 .panel[hidden] { display: none; }
 /* Minimising (widgets.js): each widget's design marks its parts [data-full] or [data-min-only]. */
@@ -141,12 +159,13 @@ kbd { padding: 0 5px; border: 1px solid var(--border); border-bottom-width: 2px;
 .clock-h { stroke-width: 2.3; }
 .x.win.locked { background: var(--accent-soft); color: var(--accent); box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.25); cursor: default; }
 .panel.dragging { z-index: 2; box-shadow: 0 10px 28px rgba(0, 0, 0, 0.3); }
-.side.reordering, .side.reordering * { cursor: grabbing !important; }
+@media (min-width: 721px) { .panel-head { touch-action: none; } } /* dragged by touch too */
 /* Scrolling, the column clips what overflows it, the widgets' shadows included: it grows by room
    for them (24 px left and below, to the window edge on the right) and pads that back, so the
    widgets stay put. It scrolls with the wheel, without a scrollbar, as that could not be dragged. */
 .side.over { overflow-y: auto; scrollbar-width: none; right: 0; bottom: 46px; padding: 0 12px 24px 24px;
   width: calc(min(var(--side-width, 300px), calc(100vw - 24px)) + 36px); }
+.side.left.over { left: 0; right: auto; bottom: 70px; padding: 0 24px 24px 12px; }
 .side.over::-webkit-scrollbar { display: none; }
 .side.over > .panel { flex-shrink: 0; }
 .panel.ghost { flex: none !important; pointer-events: none; overflow: hidden; }
@@ -323,8 +342,17 @@ button.swatch:hover, button.swatch:focus-visible { transform: scale(1.25); box-s
 .inspect dd .link { text-align: left; font: inherit; }
 .inspect code { font-size: 11px; color: var(--muted); cursor: copy; }
 .inspect code.copied { color: var(--accent); }
+/* Docked, a card fills the dock's width. */
+.side > .inspect { position: relative; flex: none; width: auto; min-width: 0; max-width: none; max-height: 100%; z-index: auto; }
+.inspect.min { padding-bottom: 0; }
+.inspect.min .inspect-head { border-bottom: 0; }
+.inspect.hooked .win { display: none; } /* only a card that has been moved can be minimised */
+/* Docked with nothing selected: a line saying so. */
+.card-empty { padding: 8px 12px 0; color: var(--muted); }
+.inspect:not(.empty) .card-empty, .inspect.min .card-empty, .inspect.empty > :not(.inspect-head, .card-empty),
+.inspect.empty :is(.swatch, #pcWalk, #pcRemove) { display: none; }
 .inspect-dot { position: absolute; top: 0; left: 0; width: 8px; height: 8px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 2px #fff; pointer-events: none; z-index: 3; }
-.inspect[hidden] + .inspect-dot, .inspect-dot:has(+ .inspect[hidden]) { display: none; }
+.inspect-dot[hidden] { display: none; }
 .layer-name { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .layer-count { color: var(--muted); font-size: 11px; font-variant-numeric: tabular-nums; }
 
@@ -435,7 +463,7 @@ input[type="checkbox"].eye:not(.switch input):focus-visible { outline: 2px solid
 body:not(.touch) .touch-only, body.touch .keys-only { display: none; }
 /* The thumb stick on touch screens: a faint ring at rest; a touch on the left half of the view
    brings it under the thumb, and the knob follows the thumb to its rim. */
-.walk-stick { position: absolute; left: 70px; top: 42%; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%; pointer-events: none; display: none;
+.walk-stick { position: absolute; left: calc(70px + var(--left-taken, 0px)); top: 42%; width: 110px; height: 110px; margin: -55px 0 0 -55px; border-radius: 50%; pointer-events: none; display: none;
   border: 2px solid rgba(255, 255, 255, 0.5); background: rgba(20, 24, 31, 0.12); opacity: 0.45; transition: opacity 0.2s; }
 .walk-stick > div { position: absolute; left: 50%; top: 50%; width: 46px; height: 46px; margin: -23px 0 0 -23px; border-radius: 50%; background: rgba(255, 255, 255, 0.75); box-shadow: 0 1px 4px rgba(0, 0, 0, 0.3); }
 .walk-stick.active { opacity: 1; transition: none; }
@@ -492,7 +520,7 @@ body.walking .walk-frame { display: block; }
 .sun-state.cloud .dot { background: #a3acb8; box-shadow: 0 0 0 3px rgba(148, 163, 184, 0.3); }
 .sun-state.shade .dot { background: #64748b; }
 #walkSpeedOut.running { color: var(--accent); font-weight: 600; }
-.notices { position: absolute; top: 60px; left: 12px; display: flex; flex-direction: column; gap: 8px; max-width: 380px; }
+.notices { position: absolute; top: 60px; left: calc(12px + var(--left-taken, 0px)); display: flex; flex-direction: column; gap: 8px; max-width: 380px; }
 .notice { background: var(--surface); backdrop-filter: blur(12px); border: 1px solid var(--border); border-left: 3px solid #d97706; border-radius: 8px; padding: 8px 30px 8px 10px; box-shadow: var(--shadow); font-size: 12.5px; position: relative; }
 .notice.error { border-left-color: #dc2626; }
 .notice .x { position: absolute; top: 4px; right: 6px; border: 0; background: none; cursor: pointer; color: var(--muted); font-size: 15px; }
@@ -555,6 +583,7 @@ body.walking .walk-frame { display: block; }
 .fatal { background: linear-gradient(#eef0f3, #c8ced6); }
 
 @media (max-width: 720px) {
+  .side.left { display: none; } /* one stack */
   .side { width: auto; left: 12px; top: auto; height: 55vh; justify-content: flex-end; } /* widgets sit low, near the thumb */
   .side.over { justify-content: flex-start; width: auto; left: 0; right: 0; padding: 0 12px 24px; height: calc(55vh + 24px); }
   .stats { display: none; }

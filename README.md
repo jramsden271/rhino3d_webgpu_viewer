@@ -241,15 +241,33 @@ choose for themselves, by how many of their texels a tree covers (`pickDetail` a
 lookup always use the full trees. The developer diagnostics show how many triangles the view draws and
 what share of the cells with trees have simplified ones.
 
-The Layers, Blocks, Date and Time widgets close with their × button or from the toolbar. The first
-two can be open together, sharing the height the other panels leave. Drag the left edge of any of
-these panels to widen the column they share (double-click the edge for the default); the width is remembered.
+Widgets close with their × button or from the toolbar. Layers and Blocks can be open together,
+sharing the height the other widgets leave.
 
-Widgets can be arranged within the column:
+**Where widgets go.** A widget is docked at the right or left of the window, or floats over the view.
+They start in the right dock; the left one is empty until you put something there.
+
+- **Undock.** Drag a widget sideways out of its dock by its title bar, and drop it anywhere.
+- **Dock.** Drag it over a dock, or up against that side of the window. A line shows where it will go
+  among the widgets there; an empty dock shows as an outline while you drag. Hold `Alt` to keep it
+  floating.
+- **Menu.** Right-click the title bar for **Dock left**, **Dock right**, **Float** and
+  **Reset widget layout**, which puts everything back as it was to start with.
+- **Resize.** Drag the inner edge of a dock to change its width, or the sides, bottom or bottom corners of a
+  floating widget. Double-click the edge for the usual size.
+- **Object and person cards.** The card for a selected object or person starts **hooked**: it opens
+  beside it and follows as the view moves. It can be floated or docked like any widget. Floated, it stays put
+  until it closes, and the next one opens hooked. Docked, it stays docked, and says so when nothing is
+  selected; its × button, or **Hook to object** or **Hook to person** in the menu, undoes that.
+
+A floating widget is kept inside the window, and the one used last is in front. On a phone, or in a
+window under about 720 px wide, there is one stack of widgets, and each goes back to its place when
+there is room.
+
+Widgets can also be arranged within a dock:
 
 - **Minimise.** The **_** button minimises a widget and the **□** button restores it. Double-clicking
   the title bar does the same. Each widget has its own minimised design:
-  - **Date** shows its date and time in the title bar.
   - **Weather** keeps one row of readings: temperature, humidity and wind, or the sun's without a
     weather file.
   - **Thermal comfort** keeps its UTCI reading, with whether the camera is in sunlight or shade in
@@ -257,18 +275,18 @@ Widgets can be arranged within the column:
   - **Sun exposure** keeps its switch, progress and legend.
   - **CFD streamlines** and **CFD map** keep their switch and legends.
   - **Layers** and **Blocks** keep a list up to 300 px tall, without the filter.
-  - **Lights** and **Walk** keep their title bar. Walk's **Exit** stops walking, in either state.
-- **Making room.** When the open widgets need more height than the column has, the ones used least
+  - **Lights**, **Walk** and the object and person cards keep their title bar. Walk's **Exit** stops walking, in either state.
+- **Making room.** When the open widgets need more height than their dock has, the ones used least
   recently are minimised. They are restored when room comes back. If that still isn't enough, the
-  column scrolls.
+  dock scrolls. Floating widgets are left alone.
 - **Lock.** Right-click the title bar to **Lock widget**, which keeps the widget minimised or open as it
   is. Its button then looks pressed in, showing the state it holds: **_** for minimised, **□** for
   open. Right-click again to unlock it.
 - **Reorder.** Drag a title bar up or down to move the widget in the stack. A widget opened for the
-  first time goes to the bottom, and one opened again goes back to its place. A widget grows as it
+  first time goes to the bottom of the right dock, and one opened again goes back to its place. A widget grows as it
   opens and shrinks and fades as it closes, and the widgets below slide with it.
 
-The order, and each widget's state and lock, are remembered for every model.
+The layout is remembered for every model: each widget's place, order, size, state and lock, and the docks' widths.
 
 **Magic materials** give common site elements a look a plain colour cannot: animated water,
 glass reflecting the sky, foliage that varies from tree to tree. Each layer has one, set in
@@ -433,8 +451,7 @@ changed object colour and material sources, block sub-element settings and magic
 "Water – 010_WaterBody"), so Auto matches them again when the copy is reopened. "Always off"
 is not saved in the copy.
 
-**Inspect and hide objects.** The object panel can be dragged by its title bar; it then stays
-put until it closes. Click a surface or mesh to select the whole object (a block
+**Inspect and hide objects.** Click a surface or mesh to select the whole object (a block
 instance is one object) and show its type, block name (click to find it in the Blocks widget), layer (click to find it in the Layers
 panel), material, size, triangle count, Rhino user text and ID (click to copy). Shift-click
 adds or removes objects; with several selected the panel summarises types, layers, overall
@@ -845,8 +862,7 @@ or sitting on a stool. They are not part of the model, so they do not shade the 
 are kept with the model's view, like the camera.
 
 Hovering over a person brightens them and shows the pointer cursor. **Click** one to select them:
-they glow, and their card opens beside them in the view (as the inspector does for objects; drag
-its title bar to put it somewhere else). Selecting objects lets the person go, and the other way
+they glow, and their card opens beside them in the view (as the inspector does for objects). Selecting objects lets the person go, and the other way
 round. The card holds:
 
 - **Posture**: standing or sitting. It sets how much of the body the direct sun falls on
@@ -1282,7 +1298,7 @@ src/utci.js              UTCI (Universal Thermal Climate Index), its stress cate
 src/cities.js            city list for the Set location dialog
 src/dialog.js            centred dialog / message box (Dialog.open, Dialog.confirm)
 src/recent.js            recent files list (file handles in IndexedDB)
-src/widgets.js           the right-hand column: minimise, lock, make room, drag to reorder
+src/widgets.js           the widgets' places: left and right docks, floating, hooked cards; minimise, lock, make room
 src/demo.js              the demo model, as base64 (written by tools/make-demo.js)
 src/materials.js         magic materials: keyword rules and default colours
 src/camera.js            Z-up orbit / pan / zoom camera, matching Rhino's named views

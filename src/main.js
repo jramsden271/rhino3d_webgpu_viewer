@@ -44,7 +44,7 @@ const canvas = $('gfx');
 //   viewed (readStored). Lamps added in the viewer are not kept.
 const prefs = (() => { try { return JSON.parse(localStorage.getItem('3dm-viewer') || '{}'); } catch (e) { return {}; } })();
 let clearingData = false; // Clear saved data has started: nothing more is saved before the page reloads
-const savePrefs = () => { if (clearingData) return; try { localStorage.setItem('3dm-viewer', JSON.stringify({ mode: state.mode, showEdges: state.showEdges, showCurves: state.showCurves, ao: state.ao, specials: state.specials, animations: state.animations, pictures: state.pictures, hatches: state.hatches, walk: walker.settings, drive: driver.settings, comfortWind: state.comfort.wind, comfortClouds: state.comfort.clouds, comfortPosture: state.comfort.posture, mrtMethod: state.comfort.mrt, skyViewMode: state.skyView.mode, skyViewSunPath: state.skyView.sunPath, colourScales: ColourScales.choices, cloudSpeed: clouds.speed, sideWidth: state.sideWidth, dateMode: state.dateMode, timeMode: state.timeMode, personColour: state.person.colour, theme: state.theme })); } catch (e) { /* storage unavailable */ } };
+const savePrefs = () => { if (clearingData) return; try { localStorage.setItem('3dm-viewer', JSON.stringify({ mode: state.mode, showEdges: state.showEdges, showCurves: state.showCurves, ao: state.ao, specials: state.specials, animations: state.animations, pictures: state.pictures, hatches: state.hatches, walk: walker.settings, drive: driver.settings, comfortWind: state.comfort.wind, comfortClouds: state.comfort.clouds, comfortPosture: state.comfort.posture, mrtMethod: state.comfort.mrt, skyViewMode: state.skyView.mode, skyViewSunPath: state.skyView.sunPath, colourScales: ColourScales.choices, cloudSpeed: clouds.speed, dateMode: state.dateMode, timeMode: state.timeMode, personColour: state.person.colour, theme: state.theme })); } catch (e) { /* storage unavailable */ } };
 
 const state = {
   devMode: false, // the secret developer mode: five quick clicks on the home screen's logo; never saved, so a refresh ends it
@@ -1910,52 +1910,23 @@ function onEnergyEdit() {
 }
 const refreshMaterialDialog = () => { if (matOpen()) openMaterialDialog(matLayers); };
 
-// Show a window beside a side panel, level with the row it belongs to.
+// Show a window beside a widget, level with the row it belongs to.
 function placePopover(dlg, anchor, panel) {
   dlg.hidden = false;
-  const r = anchor.getBoundingClientRect(), d = dlg.getBoundingClientRect(), side = $(panel).getBoundingClientRect();
+  const r = anchor.getBoundingClientRect(), d = dlg.getBoundingClientRect();
   dlg.style.top = Math.max(12, Math.min(window.innerHeight - d.height - 12, r.top - 40)) + 'px';
-  dlg.style.left = Math.max(12, (side.width ? side.left : r.left) - d.width - 10) + 'px';
+  placeBeside(dlg, $(panel), r);
 }
-
-// The right-hand panels share a column, whose width is set by dragging the left edge of any of them
-// (double-click for the default). Remembered between sessions. Phones use the full window width.
-const SIDE_WIDTH = 300, SIDE_EDGE = 6; // px; SIDE_EDGE: how close to the edge a drag can start
-state.sideWidth = SIDE_WIDTH;
-function setSideWidth(w) {
-  state.sideWidth = Math.round(Math.max(SIDE_WIDTH, Math.min(w, window.innerWidth * 0.6)));
-  document.querySelector('.side').style.setProperty('--side-width', state.sideWidth + 'px');
-  // Windows beside the column move with it.
-  for (const [dlg, panel] of [[$('matDialog'), $('layersPanel')], [$('blockDialog'), $('blocksPanel')]]) {
-    if (!dlg.hidden && !panel.hidden) dlg.style.left = Math.max(12, panel.getBoundingClientRect().left - dlg.offsetWidth - 10) + 'px';
-  }
+// To the widget's left, or its right where there is more room there (a widget in the left dock).
+function placeBeside(dlg, panel, anchor) {
+  let r = panel.getBoundingClientRect();
+  if (!r.width) r = anchor;
+  const w = dlg.offsetWidth, left = r.left - w - 10, right = r.right + 10;
+  dlg.style.left = (left >= 12 || right + w > window.innerWidth - 12 ? Math.max(12, left) : right) + 'px';
 }
-
-function bindSideResize() {
-  const side = document.querySelector('.side');
-  const edgePanel = (e) => {
-    const p = e.target.closest?.('.panel');
-    return p && !window.matchMedia('(max-width: 720px)').matches && e.clientX - p.getBoundingClientRect().left <= SIDE_EDGE ? p : null;
-  };
-  let from = null;
-  side.addEventListener('pointermove', (e) => {
-    if (from) setSideWidth(from.width + from.x - e.clientX);
-    else side.classList.toggle('at-edge', !!edgePanel(e));
-  });
-  side.addEventListener('pointerleave', () => { if (!from) side.classList.remove('at-edge'); });
-  side.addEventListener('pointerdown', (e) => {
-    const p = e.button === 0 && edgePanel(e);
-    if (!p) return;
-    e.preventDefault();
-    e.stopPropagation();
-    p.setPointerCapture(e.pointerId);
-    from = { x: e.clientX, width: side.offsetWidth };
-  }, true);
-  const end = () => { if (from) { from = null; savePrefs(); } };
-  side.addEventListener('pointerup', end);
-  side.addEventListener('pointercancel', end);
-  side.addEventListener('dblclick', (e) => { if (edgePanel(e)) { setSideWidth(SIDE_WIDTH); savePrefs(); } });
-  if (prefs.sideWidth > SIDE_WIDTH) setSideWidth(prefs.sideWidth);
+// A widget has moved: the window beside it goes with it.
+function followWidgets() {
+  for (const [dlg, panel] of [[$('matDialog'), $('layersPanel')], [$('blockDialog'), $('blocksPanel')]]) if (!dlg.hidden && !panel.hidden) placeBeside(dlg, panel);
 }
 
 // Top-level objects on a layer whose colour (or material) does not come from the layer, so a
@@ -2385,7 +2356,7 @@ function resetObjectState() {
   state.hidden = new Set();
   objFlags = new Uint32Array(model ? model.objects.length : 0);
   renderer.setObjectFlags(objFlags);
-  $('inspect').hidden = true; inspectPin = null;
+  closeInspector();
   closeLayerMenu();
   syncHiddenButton();
   resetExposure();
@@ -2483,7 +2454,7 @@ function sourceControl(objs) {
 
 function showInspector() {
   const ids = state.sel.ids;
-  if (!ids.length) { $('inspect').hidden = true; inspectPin = null; return; }
+  if (!ids.length) { closeInspector(); return; }
   const unit = UNIT_ABBR[model.units] || '';
   const objs = ids.map((i) => model.objects[i]);
   const min = [Infinity, Infinity, Infinity], max = [-Infinity, -Infinity, -Infinity];
@@ -2530,7 +2501,7 @@ function showInspector() {
   $('insSwatch').style.background = swatch;
   $('insBody').innerHTML = rows.map(([k, v, html]) => `<dt>${escapeHtml(k)}</dt><dd>${html ? v : escapeHtml(String(v))}</dd>`).join('');
   $('insHide').textContent = objs.length === 1 ? 'Hide' : `Hide ${objs.length}`;
-  $('inspect').hidden = false;
+  Widgets.card('inspect', true);
   positionInspector();
 }
 
@@ -2574,7 +2545,7 @@ async function moveSelectionToLayer(i) {
   const kept = state.sel.ids.filter((id) => layerEffective(model.objects[id].layer));
   if (kept.length === state.sel.ids.length) showInspector();
   else if (kept.length) selectObjects(kept);
-  else { state.sel = { ids: [], p: null }; $('inspect').hidden = true; inspectPin = null; pushObjectFlags(); }
+  else { state.sel = { ids: [], p: null }; closeInspector(); pushObjectFlags(); }
   if (matOpen()) syncMaterialDialog();
 }
 
@@ -2582,8 +2553,7 @@ function hideSelected() {
   if (!state.sel.ids.length) return;
   for (const id of state.sel.ids) state.hidden.add(id);
   state.sel = { ids: [], p: null };
-  $('inspect').hidden = true;
-  inspectPin = null;
+  closeInspector();
   pushObjectFlags();
   syncHiddenButton();
   saveViewState();
@@ -2603,47 +2573,36 @@ function syncHiddenButton() {
   renderFileInfo();
 }
 
-// Keep the inspector beside the last clicked point as the view moves, unless it has been dragged
-// somewhere (inspectPin: its top-left corner; cleared when it closes).
-let inspectPin = null;
+// Nothing selected: the object's card closes, or, docked, says so.
+function closeInspector() {
+  $('insTitle').textContent = 'Object';
+  Widgets.card('inspect', false);
+  positionInspector();
+}
+
+// Marks the last clicked point, and keeps the object's card beside it as the view moves, unless the card
+// has been floated or docked (widgets.js).
 function positionInspector() {
-  const box = $('inspect');
-  if (!state.sel.ids.length || box.hidden) return;
-  if (inspectPin) {
-    const left = Math.max(0, Math.min(window.innerWidth - 60, inspectPin.left)), top = Math.max(0, Math.min(window.innerHeight - 40, inspectPin.top));
-    box.style.visibility = '';
-    box.style.transform = `translate(${left}px, ${top}px)`;
-  }
-  if (!state.sel.p) return;
-  const m = camera.viewProj(), [x, y, z] = state.sel.p;
-  const cx = m[0] * x + m[4] * y + m[8] * z + m[12], cy = m[1] * x + m[5] * y + m[9] * z + m[13], cw = m[3] * x + m[7] * y + m[11] * z + m[15];
-  if (cw <= 0) { if (!inspectPin) box.style.visibility = 'hidden'; return; }
-  box.style.visibility = '';
-  const r = canvas.getBoundingClientRect(), bw = box.offsetWidth, bh = box.offsetHeight;
-  const px = r.left + ((cx / cw) * 0.5 + 0.5) * r.width, py = r.top + (0.5 - (cy / cw) * 0.5) * r.height;
-  $('inspectDot').style.transform = `translate(${px - 4}px, ${py - 4}px)`;
-  if (inspectPin) return;
-  let left = px + 16, top = py - 20;
-  if (left + bw > window.innerWidth - 12) left = px - bw - 16;
+  const box = $('inspect'), dot = $('inspectDot');
+  const s = state.sel.ids.length && state.sel.p && model ? toScreen(state.sel.p) : null;
+  dot.hidden = !s;
+  if (s) dot.style.transform = `translate(${s[0] - 4}px, ${s[1] - 4}px)`;
+  if (box.hidden || !Widgets.hooked('inspect') || !state.sel.p) return;
+  box.style.visibility = s ? '' : 'hidden';
+  if (s) placeCard(box, s[0], s[1], 16);
+}
+// Puts a card beside a point on screen: to its right, or its left where there is no room.
+function placeCard(box, x, y, gap) {
+  const bw = box.offsetWidth, bh = box.offsetHeight;
+  let left = x + gap, top = y - 20;
+  if (left + bw > window.innerWidth - 12) left = x - bw - gap;
   left = Math.max(12, left);
   top = Math.max(12, Math.min(window.innerHeight - bh - 70, top));
   box.style.transform = `translate(${left}px, ${top}px)`;
 }
 
 function bindInspector() {
-  $('insClose').addEventListener('click', () => selectObject(null));
-  // Drag the panel by its title bar; it then stays put until it closes.
-  const head = document.querySelector('.inspect-head');
-  head.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.target.closest('button')) return;
-    const r = $('inspect').getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
-    head.setPointerCapture(e.pointerId);
-    const move = (ev) => { inspectPin = { left: ev.clientX - dx, top: ev.clientY - dy }; positionInspector(); };
-    const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); head.removeEventListener('pointercancel', up); };
-    head.addEventListener('pointermove', move);
-    head.addEventListener('pointerup', up);
-    head.addEventListener('pointercancel', up);
-  });
+  $('insClose').addEventListener('click', () => { Widgets.closeCard('inspect'); selectObject(null); });
   $('insHide').addEventListener('click', hideSelected);
   $('unhideAll').addEventListener('click', unhideAll);
   $('insBody').addEventListener('click', (e) => {
@@ -2734,7 +2693,7 @@ async function revertChanges() {
   state.hidden.clear();
   state.blockOff.clear();
   state.sel = { ids: [], p: null };
-  $('inspect').hidden = true; inspectPin = null;
+  closeInspector();
   layerOn = model.layers.map((l) => l.visible);
   if (rebuild) {
     applyObjectEdits();
@@ -5026,7 +4985,7 @@ function bindWidgetKeys() {
   widgetKeys.set('layersPanel', rowListKeys(layerRows, (layers, row) => openMaterialDialog(layers, row)));
   widgetKeys.set('blocksPanel', rowListKeys(blockRows, (ids, row) => openBlockDialog(ids, row)));
   const pick = (e) => {
-    const p = e.target.closest?.('.side .panel');
+    const p = e.target.closest?.(':is(.side, .floats) > .panel');
     if (p) setActiveWidget(widgetKeys.has(p.id) ? p : null);
     else if (e.target === canvas) setActiveWidget(null);
   };
@@ -5694,7 +5653,6 @@ function selectPerson(id) {
   if (id != null && state.sel.ids.length) { state.sel = { ids: [], p: null }; pushObjectFlags(); showInspector(); }
   if (state.personSel === id) return;
   state.personSel = id;
-  personCard.pin = null;
   syncPersonCard();
   syncComfortPanel();
   syncSkyViewPanel();
@@ -6012,13 +5970,13 @@ function bindPersonPanel() {
 
 // The person's card: beside the selected person in the view (as the inspector is beside selected
 // objects), with their posture and facing, and thermal comfort, the radiant temperature and sky view
-// where they stand, each opening to its details. Dragged by its title bar, it stays put.
-const personCard = { pin: null, open: { utci: false, mrt: false, sky: false } };
+// where they stand, each opening to its details. widgets.js floats and docks it.
+const personCard = { open: { utci: false, mrt: false, sky: false } };
 
 function syncPersonCard() {
   const p = cardPerson(), box = $('personCard'), show = !!p;
-  box.hidden = !show;
-  if (!show) return;
+  Widgets.card('personCard', show);
+  if (!show) { $('pcTitle').textContent = 'Person'; return; }
   $('pcTitle').textContent = personName(p);
   $('pcPosture').value = p.posture;
   for (const k of ['utci', 'mrt', 'sky']) {
@@ -6056,30 +6014,18 @@ function syncPersonCard() {
   positionPersonCard();
 }
 
-// Keeps the card beside the person's head as the view moves, unless it has been dragged somewhere.
+// Keeps the card beside the person's head as the view moves, unless it has been floated or docked.
 function positionPersonCard() {
   const box = $('personCard'), p = selectedPerson();
-  if (!p || box.hidden) return;
-  if (personCard.pin) {
-    const left = Math.max(0, Math.min(window.innerWidth - 60, personCard.pin.left)), top = Math.max(0, Math.min(window.innerHeight - 40, personCard.pin.top));
-    box.style.visibility = '';
-    box.style.transform = `translate(${left}px, ${top}px)`;
-    return;
-  }
+  if (!p || box.hidden || !Widgets.hooked('personCard')) return;
   const u = 1 / (METRES_PER_UNIT[model.units] || 1), s = toScreen([p.at[0], p.at[1], p.at[2] + PERSON_HEIGHT[p.posture] * 0.85 * u]), foot = toScreen(p.at);
-  if (!s) { box.style.visibility = 'hidden'; return; }
-  box.style.visibility = '';
+  box.style.visibility = s ? '' : 'hidden';
   // Clear of the figure: half its height on screen to the side (about a body's width and a gap).
-  const bw = box.offsetWidth, bh = box.offsetHeight, gap = 16 + (foot ? Math.hypot(foot[0] - s[0], foot[1] - s[1]) * 0.35 : 0);
-  let left = s[0] + gap, top = s[1] - 20;
-  if (left + bw > window.innerWidth - 12) left = s[0] - bw - gap;
-  left = Math.max(12, left);
-  top = Math.max(12, Math.min(window.innerHeight - bh - 70, top));
-  box.style.transform = `translate(${left}px, ${top}px)`;
+  if (s) placeCard(box, s[0], s[1], 16 + (foot ? Math.hypot(foot[0] - s[0], foot[1] - s[1]) * 0.35 : 0));
 }
 
 function bindPersonCard() {
-  $('pcClose').addEventListener('click', () => selectPerson(null));
+  $('pcClose').addEventListener('click', () => { Widgets.closeCard('personCard'); selectPerson(null); });
   $('pcHelp').addEventListener('click', showPersonHelp);
   $('pcRemove').addEventListener('click', () => { if (state.personSel != null) removePerson(state.personSel); });
   $('pcWalk').addEventListener('click', () => {
@@ -6099,18 +6045,6 @@ function bindPersonCard() {
     if (row) { const k = row.dataset.pc; personCard.open[k] = !personCard.open[k]; syncPersonCard(); }
     if (e.target.closest('[data-location]')) openLocationDialog();
   });
-  // Drag the card by its title bar; it then stays put until it closes.
-  const head = box.querySelector('.inspect-head');
-  head.addEventListener('pointerdown', (e) => {
-    if (e.button !== 0 || e.target.closest('button')) return;
-    const r = box.getBoundingClientRect(), dx = e.clientX - r.left, dy = e.clientY - r.top;
-    head.setPointerCapture(e.pointerId);
-    const move = (ev) => { personCard.pin = { left: ev.clientX - dx, top: ev.clientY - dy }; positionPersonCard(); };
-    const up = () => { head.removeEventListener('pointermove', move); head.removeEventListener('pointerup', up); head.removeEventListener('pointercancel', up); };
-    head.addEventListener('pointermove', move);
-    head.addEventListener('pointerup', up);
-    head.addEventListener('pointercancel', up);
-  });
   new ResizeObserver(() => { if (personCard.open.sky) syncPersonCard(); }).observe($('pcSkyCanvas'));
 }
 
@@ -6122,7 +6056,7 @@ function restorePeople(saved) {
   state.people = list.filter((p) => p && okAt(p.at)).map((p, i) => ({ id: i + 1, at: p.at, facing: okFacing(p.facing) ? String(p.facing) : 'side', posture: SOLARCAL_POSTURES.includes(p.posture) ? p.posture : state.comfort.posture }));
   state.nextPersonId = state.people.length + 1;
   subject.kept.clear(); subject.id = null;
-  state.personSel = null; state.personHover = null; personCard.pin = null;
+  state.personSel = null; state.personHover = null;
   state.person.placing = false;
   if (state.people.length) model.restored.push(state.people.length === 1 ? 'the person' : `${state.people.length} people`);
   syncPersonPanel();
@@ -6137,7 +6071,7 @@ function restorePeople(saved) {
 // surfaces seen reflect and the warmth of those in sun (checkSurroundings), and lowered by the cold sky.
 
 // Whether a widget showing the comfort figures is open: Thermal comfort or Radiant temperature.
-const comfortShown = () => state.comfort.panel || state.mrtPanel || !$('personCard').hidden;
+const comfortShown = () => state.comfort.panel || state.mrtPanel || !!(model && cardPerson());
 
 function toggleComfortPanel() {
   const C = state.comfort;
@@ -6771,7 +6705,7 @@ function fitTopBar() {
     const top = bar.getBoundingClientRect().top, gap = 12;
     // Room: up to the nearest widget in the column at the top bar's height, or the window's edge.
     let right = innerWidth - gap;
-    for (const p of document.querySelectorAll('.side > .panel:not([hidden], .ghost)')) {
+    for (const p of document.querySelectorAll('.side:not(.left) > .panel:not([hidden], .ghost)')) {
       const r = p.getBoundingClientRect();
       if (r.top < top + bar.offsetHeight + gap && r.bottom > top && r.width) right = Math.min(right, r.left - gap);
     }
@@ -6806,7 +6740,7 @@ function bindTopBarFit() {
   window.addEventListener('resize', later);
   // What is in the bar (names, the date and time), and widgets opening or closing beside it.
   (topBarWatch = new MutationObserver(later)).observe(document.querySelector('header.top-left'), { subtree: true, childList: true, characterData: true, attributes: true, attributeFilter: ['hidden', 'class'] });
-  const side = document.querySelector('.side');
+  const side = document.querySelector('.side:not(.left)');
   new MutationObserver(later).observe(side, { subtree: true, childList: true, attributes: true, attributeFilter: ['hidden', 'class', 'style'] });
   new ResizeObserver(later).observe(side);
   later();
@@ -7487,8 +7421,10 @@ function bindUi() {
   bindLayerMenu();
   layerRows.bind($('layerTree'));
   bindBlocksPanel();
-  bindSideResize();
-  Widgets.init({ showMenu });
+  Widgets.init({ showMenu, hasModel: () => !!model, onMove: followWidgets, width: prefs.sideWidth, cards: {
+    inspect: { empty: 'Nothing selected', hookLabel: 'Hook to object', sync: showInspector },
+    personCard: { empty: 'No one selected', hookLabel: 'Hook to person', sync: syncPersonCard },
+  } });
   renderRecent();
   $('btnUndo').addEventListener('click', () => stepHistory(false));
   $('btnRedo').addEventListener('click', () => stepHistory(true));
