@@ -989,6 +989,9 @@ it warms the person and to the left where it cools them, in °C from the air tem
 are the sun on you, skylight, reflected light, warm surfaces and the cold sky (see
 [Thermal comfort](#thermal-comfort)), and **Altogether** is their sum. It needs a weather file.
 
+The method, its sources and its known gaps are in
+[docs/theory/mean-radiant-temperature.md](docs/theory/mean-radiant-temperature.md).
+
 ## Sky view
 
 Click **Tools → Sky view** for how much of the sky the [person](#people) can see, from the
@@ -1240,6 +1243,7 @@ of your own, and the last three also need `vendor/`. Behaviour in the browser is
 dist/index.html          the built viewer, the only file anyone needs (git-ignored; built by build.js)
 build.js                 bundles src/main.js and its imports with esbuild, and inlines it, style.css and rhino3dm (JS and both WASM builds) into dist/
 src/index.html, style.css  page and UI
+docs/theory/             the research and theory behind the calculations, one file each, with sources and known gaps
 src/magicblocks.js       magic block library and how an instance is placed
 src/hatch.js             hatches filled: their boundary curves read from the hatch's encoding, triangulated
 src/extract.js           .3dm -> GPU batches (colours, blocks, curves, edges), sorted into grid cells so each view draws only the cells it can see; each object's outline, for selecting by shape

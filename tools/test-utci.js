@@ -5,7 +5,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { utci, utciMany, utciInRange, utciCategory, solarCal, SOLARCAL_POSTURES, skyLongwaveMrtDelta, surroundingsGains, openGroundView, surfaceResponse, surfaceStorage, SURFACE_H_OUT } = require('../src/utci.js');
+const { utci, utciMany, utciInRange, utciCategory, solarCal, SOLARCAL_POSTURES, skyLongwaveMrtDelta, skyTemperature, surroundingsGains, openGroundView, surfaceResponse, surfaceStorage, SURFACE_H_OUT } = require('../src/utci.js');
 
 // [air temperature °C, mean radiant temperature °C, wind speed m/s, relative humidity %, UTCI °C]
 const REFERENCE = [
@@ -103,6 +103,13 @@ check(R('glass-clear').tau > 0.5 && R('glass-clear').tauLong === 0 && R('tree-ca
   const as = surroundingsGains(openGroundView(40, R('asphalt-aged')), 600, 100, 25, 5);
   check(al.mirror < -5 && as.mirror > -1 && al.warmth < as.warmth, `bare aluminium mirrors the cold sky (${al.mirror.toFixed(1)}) and warms less`);
   check(surroundingsGains(openGroundView(-5, R('asphalt-aged')), 0, 0, 15, -10).warmth === 0, 'night: surfaces at the air temperature, not below');
+}
+{
+  // The worked example in docs/theory/mean-radiant-temperature.md: change it there too.
+  const ta = 28, ir = 350, g = surroundingsGains(openGroundView(60, R('concrete-unfinished')), 800, 120, ta, skyTemperature(ir));
+  const s = solarCal(60, 800, 120, { reflectedFlux: g.reflectedFlux }), cold = skyLongwaveMrtDelta(ir, ta) + g.mirror;
+  const got = [s.direct, s.diffuse, s.reflected, g.warmth, cold, ta + s.total + g.warmth + cold], want = [17.1, 7.4, 15.0, 6.6, -9.5, 64.5];
+  check(got.every((v, i) => Math.abs(v - want[i]) < 0.06), `the documented example: ${got.map((v) => v.toFixed(2))}, expected ${want}`);
 }
 
 const t0 = performance.now();

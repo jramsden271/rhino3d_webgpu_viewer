@@ -1,0 +1,314 @@
+# Mean radiant temperature: method, sources and gaps
+
+How the viewer works out the mean radiant temperature (MRT) for a person, which radiation it counts,
+where the method comes from, and what it leaves out. It covers the **Radiant temperature** widget and
+the MRT that goes into the UTCI in **Thermal comfort**. The README says how to use them.
+
+Written on 24 December 2026 from the code on `develop`. If the code changes, change this too.
+
+**In short:** the MRT starts at the air temperature, and five parts are added to it: sun, skylight,
+reflected light, warm surfaces and cold sky. The short-wave parts follow SolarCal (ASHRAE 55). The cold
+sky follows ladybug-comfort. The reflected light and warm surfaces are this project's own method, based on
+what the person sees. It suits comparing places, times and designs. It has not been checked against
+measurements, and [some gaps](#known-gaps) can move the result by several degrees.
+
+## What MRT is
+
+The MRT is the temperature that surroundings would have, if they were all at one temperature and
+perfect emitters, for a person to take in the same radiation as they do in the real place [1]. Outdoors
+it is mostly about the sun, and it can be tens of degrees above the air temperature.
+
+## What is counted
+
+| Radiation | Counted | How |
+| --- | --- | --- |
+| Direct sun on the person | Yes | SolarCal, if the person is in sunlight |
+| Skylight (diffuse) on the person | Yes | SolarCal, by the share of the sky's light they see |
+| Sun and skylight reflected once off the ground, walls and other surfaces | Yes | By what the person sees, spread evenly in all directions |
+| Light reflected more than once | No | |
+| Mirror-like reflections, such as sun off glass | No | [#29](https://github.com/jramsden271/rhino3d_webgpu_viewer/issues/29) |
+| Sun through glass and tree canopies | Yes | By the material's solar transmittance |
+| Long-wave from the sky | Yes | From the weather file's horizontal infrared radiation |
+| Long-wave from surfaces warmed by the sun and sky at that moment | Yes | A steady heat balance for each material |
+| Long-wave from heat stored earlier, and surfaces cooler than the air | No | [#28](https://github.com/jramsden271/rhino3d_webgpu_viewer/issues/28) |
+| Cold sky mirrored in surfaces, mostly bare metal | Yes | By 1 − emissivity |
+
+## Inputs
+
+- **Weather file**, at the date and time shown, interpolated between its hourly records: air temperature,
+  direct normal radiation (`DNI`), diffuse horizontal radiation (`DHI`) and horizontal infrared radiation (`IR`).
+- **The sun's position**, from the location, date and time.
+- **The person**: standing or sitting, the way they face, and where they are. Everything is worked out at one
+  point, the middle of the body: 1.1 m above the ground standing, 0.6 m sitting. While walking or driving it
+  is the eye.
+- **The model** as shown. Hidden layers and objects neither shade nor reflect.
+- **Energy materials**, by layer: solar reflectance and transmittance, emissivity, thermal properties
+  and evaporative share. See `src/energymaterials.js`.
+
+## The calculation
+
+```
+MRT = Ta + ΔT_sun + ΔT_sky light + ΔT_reflected + ΔT_warm surfaces + ΔT_cold sky
+```
+
+`Ta` is the air temperature, °C. The code is `comfortFor` in `src/main.js`, with the formulas in `src/utci.js`.
+
+### Short-wave: from light to temperature
+
+SolarCal [2, 3] turns radiation on the body, `E` (W/m² of the surface that exchanges radiation), into a rise in MRT:
+
+```
+ΔT = E × α / (ε × h_r) = E × 0.7 / (0.95 × 6) = 0.123 × E
+```
+
+`α` = 0.7 is how much sunlight skin and clothing absorb, `ε` = 0.95 is the body's emissivity, and
+`h_r` = 6 W/m²K is the radiative heat transfer coefficient. SolarCal also has the fraction of the body
+that exchanges radiation (0.725 standing, 0.696 sitting), which cancels out here.
+
+### 1. Sun on the person
+
+```
+E_sun = f_p × DNI × τ
+```
+
+- `f_p` is the share of the body facing the sun, from ASHRAE 55's tables by posture, sun height and the
+  angle from the person's front. With no facing set that angle is 135°, SolarCal's usual choice.
+- `τ` is what gets through glass and canopies on the way. A ray goes from the person to the sun. Each
+  see-through object it crosses multiplies `τ` by its solar transmittance, once for each object. Anything
+  opaque means shade, and this part is then 0.
+- With **Include simulated clouds** on, `DNI` is replaced by the beam between or under the drawn clouds.
+  This affects only this part.
+
+### 2. Skylight on the person
+
+```
+E_sky = 0.5 × DHI × s
+```
+
+`s` is the share of the sky's light the person sees, 1 in the open. The view all round the person is drawn
+onto a cube of 256 × 256 texels a face. Each block of 4 × 4 texels of sky counts by its size (solid angle) and by how bright
+that part of the sky is in Perez's all-weather sky [4]. Sky seen through glass or a canopy counts by its
+transmittance. The total from an open sky is always SolarCal's 0.5 × `DHI`: Perez's sky only changes how it is shared out.
+
+### 3. Reflected light
+
+Each surface the person sees reflects the light falling on it, once and evenly in all directions:
+
+```
+E_reflected = Σ  w × ρ × ( DNI × cosθ × lit  +  DHI × (1 + n_z) / 2 )
+```
+
+The sum is over every texel that sees a surface, above and below the horizon:
+
+- `w`: the texel's share of the whole sphere round the person, times 1 − transmittance;
+- `ρ`: the material's solar reflectance;
+- `cosθ`: how square the surface faces the sun, and `lit`: how much of the sun reaches it (0–1), from a
+  depth map drawn from the sun, tested once for each 2 × 2 texels;
+- `(1 + n_z) / 2`: how much sky the surface faces by its tilt: 1 for level ground, ½ for a wall.
+
+Averaging over the sphere treats the body as a small sphere for this part, not as a standing figure.
+Where nothing is drawn below the horizon, open level ground in the sun is assumed, made of the material
+straight below the person. In the open this gives the same as SolarCal's ground reflection,
+0.5 × `ρ` × (`DNI` × sin(sun height) + `DHI`).
+
+### 4. Warm surfaces
+
+Each surface's temperature above the air is a steady balance for that moment: what it absorbs, less
+what it loses to a sky colder than the air:
+
+```
+ΔT_surface = [ (1 − ρ − τ) × (1 − e) × E_sun and sky  −  ε × (1 − e) × h_r,air × F × (Ta − T_sky) ] / h
+h = 13.66 + storage          (W/m²K; 2 × 13.66 + storage for leaves)
+```
+
+- `E_sun and sky`: the light on the surface, as in part 3, and `F` = `(1 + n_z) / 2`;
+- `e`: the share of the absorbed sunlight spent evaporating water (0 for dry surfaces);
+- `h_r,air` = 4σT³ at the air temperature: about 6 W/m²K;
+- `storage` stands in for thermal mass: the lesser of √(kρc·ω) (a deep material) and ρc·thickness·ω (a thin
+  sheet), with ω = 2π / 24 h. Water always uses the second.
+
+`ΔT_warm surfaces` is the sum of `w × ε × ΔT_surface` over the surfaces seen. If that sum is below 0
+it is set to 0, so at night surfaces are at the air temperature.
+
+The 13.66 is **not from a source**. It was chosen so that aged asphalt comes out at 24 W/m²K in all, the
+figure used for every surface before materials were added. Under 600 W/m² of sun, and before any loss to the sky, it gives:
+
+| Material | Above the air |
+| --- | --- |
+| Metal cladding, dark paint | 37 °C |
+| Timber cladding | 26 °C |
+| Asphalt, aged | 22 °C |
+| Concrete, unfinished | 13 °C |
+| Render, white | 9 °C |
+| Grass | 7 °C |
+| Water | 1 °C |
+
+### 5. Cold sky
+
+```
+ΔT_cold sky = 0.5 × s_long × (T_sky − Ta)  −  Σ w × (1 − ε) × F × (Ta − T_sky)
+T_sky = ( IR / (0.95 × σ) )^¼ − 273.15
+```
+
+The first term is ladybug-comfort's [5]: half the body faces the sky. `s_long` is the share of the sky
+seen. Unlike in part 2, every part of the sky counts the same, canopies let some through and glass lets
+none through. The second term is this project's: a surface that emits little long-wave mirrors the cold sky
+instead. It is large only for bare metal.
+
+## Worked example
+
+Standing in the open on unfinished concrete, no facing set: air 28 °C, sun 60° up, `DNI` 800, `DHI` 120 and
+`IR` 350 W/m². The sky comes out at 10.8 °C.
+
+| Part | In sun | Person in shade |
+| --- | --- | --- |
+| Sun on the person | +17.1 | 0 |
+| Skylight | +7.4 | +7.4 |
+| Reflected light | +15.0 | +15.0 |
+| Warm surfaces | +6.6 | +6.6 |
+| Cold sky | −9.5 | −9.5 |
+| **MRT** | **64.5 °C** | **47.4 °C** |
+
+The second column is the shade of something very small, so the ground and sky stay the same. Under a real
+canopy or beside a building, the other parts change too. `tools/test-utci.js` checks this example.
+
+## What comes from where
+
+| Part of the method | Source |
+| --- | --- |
+| Sun, skylight, constants and body tables | SolarCal [2, 3], as coded in jsthermalcomfort [6] |
+| Measured diffuse outdoors, cold sky, sky temperature | ladybug-comfort [5] |
+| How bright each part of the sky is | Perez all-weather sky [4], with the coefficients in Radiance's gendaymtx |
+| Reflected light and warm surfaces from what the person sees | This project |
+| Surface temperatures, including the 13.66 and the storage term | This project, from standard heat transfer |
+| Conductivity, density, specific heat | ISO 10456 and CIBSE Guide A [7, 8] |
+| Reflectance and emissivity | Oke [9], LBNL Heat Island Group; metals from Akbari and Konopacki [10] |
+| Canopy transmittance | Konarska et al. [11], but see gap 9 |
+| Evaporative shares | Bowen ratios in Oke [9] and Grimmond and Oke [12], reduced by judgement |
+
+**Differences from ladybug-comfort** [5]: reflected light and warm surfaces depend on what the person sees,
+rather than on one ground reflectance and a surface temperature you supply; the skylight uses Perez's sky;
+`h_r` is 6, not 6.012; and short-wave is counted whenever the sun is up, not only from 2° up.
+
+## What has been checked
+
+- The three short-wave parts match jsthermalcomfort's `solar_gain` to its 0.1 °C rounding, for 14 cases.
+- The cold sky matches ladybug-comfort's formula, worked out by hand, for 5 cases.
+- Open ground gives SolarCal's own reflection.
+- The sky view weights match exact answers for simple shapes (`tools/test-skyview.js`).
+
+**Not checked:** the whole MRT against measurements, or against another outdoor model such as SOLWEIG [13].
+The reflected light, warm surfaces and surface temperatures have only been checked for being
+consistent and plausible.
+
+For scale, Middel and Krayenhoff [14] measured MRT in extreme heat in Arizona. Trees lowered it by up
+to 33.4 °C in the afternoon, and raised it by up to 5 °C after sunset. The viewer can't show that second effect (gap 2).
+
+## Known gaps
+
+Roughly in order of how much they matter. The sizes given are our own estimates from the formulas, not measurements.
+
+### In the physics
+
+1. **The parts are added in straight lines.** Radiation goes with the fourth power of temperature, but
+   every part here is a simple addition, as in SolarCal. Doing the worked example with the full balance gives
+   58.1 °C, not 64.5 °C in sun, and 44.9 °C, not 47.4 °C in shade. So hot, sunny results probably read high, by about
+   6 °C there. In cool sun it can go the other way: 25.3 °C against 28.0 °C, for 5 °C air and a sun 30° up.
+2. **No memory of earlier hours** (#28). Paving that stays hot into the evening, walls that peak after the sun has
+   left them, and surfaces cooler than the air on a clear night are all missing. Evening MRT near heavy
+   sunlit materials will read low. The storage term lowers the peak, but doesn't delay it.
+3. **Surface temperatures ignore the wind.** `h` is the same in calm and in a gale, and its value was
+   chosen, not sourced (part 4). There is also no heat flow from inside buildings.
+4. **Light is reflected once.** Surfaces are not lit by each other, so pale courtyards and narrow streets
+   miss some light.
+5. **Skylight on surfaces ignores what is in the way.** It goes by tilt alone, so ground under a canopy or in a
+   narrow street is given too much skylight. That raises its reflected light and warmth. It is also
+   given too much loss to the sky, which works the other way.
+6. **No mirror-like reflections** (#29). Sun off a glazed façade is spread evenly in all directions.
+7. **The sky's long-wave is even all over.** Real skies send more from near the horizon. In SOLWEIG,
+   allowing for this raised MRT by up to 1.5 °C in open places [15].
+8. **The sky temperature is divided by the body's emissivity**, following ladybug-comfort. That makes the sky about
+   3.6 °C warmer in the worked example than reading `IR` as a perfect emitter would, and the MRT about 1.8 °C higher.
+
+### In the materials and geometry
+
+9. **The canopy transmittance may be too high.** The library uses 10% for deciduous trees, and its note
+   gives 5–15%, citing Konarska et al. [11]. That study found 1.3–5.3% of the direct sun through trees in leaf, and 40–52%
+   through bare ones. There is also no leaf-off setting for winter.
+10. **Windows count as sky.** Only the nearest surface in each direction is known. Clear glass above the horizon therefore passes 77%
+    of the sky's light, even with a room behind it. Beside a glazed façade that adds
+    skylight that isn't there. Below the horizon, the same share counts as sunlit open ground.
+    A canopy in front of a building does the same, with its 10%.
+11. **One point stands for the whole body.** Someone with only their head and shoulders in sun is either in sun or in shade.
+12. **Materials are typical values by layer**, not measurements. Colour, age, dirt and wetness all change them,
+    and the default is unfinished concrete.
+13. **Glass has one reflectance and transmittance**, whatever the angle of the sun.
+
+### In the inputs
+
+14. **SolarCal was made for indoors** [2]. Using it outdoors follows ladybug-comfort. Its 0.7 absorptivity is for
+    average skin and medium clothing; dark or pale clothes differ.
+15. **The weather file describes an open site.** Its air temperature is used everywhere, with no urban heat
+    island and no cooling near trees or water.
+16. **Hourly averages.** Brief sun and cloud are averaged out, unless simulated clouds are on.
+
+### In the evidence
+
+17. **Two statements in the README have no source recorded**: that sunlit paving is measured at 20–30 °C above
+    the air in summer, and that field measurements put sun and shade 18–30 °C apart. Find sources, or remove them.
+18. **The material values have not been checked line by line** against the references. The code names a source for
+    each material, not a page or table for each number.
+
+## Worth doing next
+
+1. Replace the straight-line sum with the full radiation balance (gap 1). It needs no new data.
+2. Decide the canopy transmittance, and add a leaf-off option (gap 9).
+3. Stop windows counting as sky where something is behind them (gap 10).
+4. Compare a few simple cases with SOLWEIG or published six-direction measurements.
+5. Surfaces with memory (#28), which also removes the need for the 13.66.
+
+## References
+
+What was looked at for this document is marked: **(a)** the source's own text, documentation or code;
+**(b)** its abstract or publication details only; **(c)** not looked at: it is the source named in the code.
+
+1. Brown, R. D. (2019). Correcting the error in measuring radiation received by a person: introducing
+   cylindrical radiometers. *Sensors* 19(23), 5085. <https://doi.org/10.3390/s19235085> **(a)** The definition above is reworded from it.
+2. Arens, E., Hoyt, T., Zhou, X., Huang, L., Zhang, H. and Schiavon, S. (2015). Modeling the comfort effects of
+   short-wave solar radiation indoors. *Building and Environment* 88, 3–9. <https://doi.org/10.1016/j.buildenv.2014.09.004> **(b)**
+3. ANSI/ASHRAE Standard 55, *Thermal Environmental Conditions for Human Occupancy*, Appendix C. **(c)**
+4. Perez, R., Seals, R. and Michalsky, J. (1993). All-weather model for sky luminance distribution: preliminary
+   configuration and validation. *Solar Energy* 50(3), 235–245. **(b)**
+5. Ladybug Tools, `ladybug_comfort.solarcal`. <https://www.ladybug.tools/ladybug-comfort/docs/ladybug_comfort.solarcal.html> **(a)**
+6. Tartarini, F., jsthermalcomfort 1.4.0, `solar_gain`. <https://github.com/FedericoTartarini/jsthermalcomfort> **(a)**
+7. ISO 10456:2007, *Building materials and products: hygrothermal properties*. **(c)**
+8. CIBSE Guide A, *Environmental design*. **(c)**
+9. Oke, T. R. (1987). *Boundary Layer Climates*, 2nd edition. **(c)**
+10. Akbari, H. and Konopacki, S. J. (1998). The impact of reflectivity and emissivity of roofs on building cooling and
+    heating energy use. *Thermal Performance of the Exterior Envelopes of Buildings VII*, ASHRAE.
+    <https://web.ornl.gov/sci/buildings/conf-archive/1998%20B7%20papers/003_Akbari.pdf> **(b)**
+11. Konarska, J., Lindberg, F., Larsson, A., Thorsson, S. and Holmer, B. (2014). Transmissivity of solar radiation
+    through crowns of single urban trees: application for outdoor thermal comfort modelling. *Theoretical and Applied Climatology* 117, 363–376. **(b)**
+12. Grimmond, C. S. B. and Oke, T. R. (1995). Comparison of heat fluxes from summertime observations in the
+    suburbs of four North American cities. **(b)** The code says only "Grimmond and Oke", so this paper is a likely match, not a certain one.
+13. Lindberg, F., Holmer, B. and Thorsson, S. (2008). SOLWEIG 1.0: modelling spatial variations of 3D radiant fluxes and
+    mean radiant temperature in complex urban settings. *International Journal of Biometeorology* 52(7).
+    <https://doi.org/10.1007/s00484-008-0162-7> **(b)** Not used in the method.
+14. Middel, A. and Krayenhoff, E. S. (2019). Micrometeorological determinants of pedestrian thermal exposure during
+    record-breaking heat in Tempe, Arizona: introducing the MaRTy observational platform. *Science of the Total Environment* 687, 137–151.
+    <https://doi.org/10.1016/j.scitotenv.2019.06.085> **(a)** Not used in the method.
+15. Wallenberg, N., Holmer, B., Lindberg, F. and Rayner, D. (2023). An anisotropic parameterization scheme for longwave
+    irradiance and its impact on radiant load in urban outdoor settings. *International Journal of Biometeorology* 67, 633–647.
+    <https://doi.org/10.1007/s00484-023-02441-3> **(a)** Not used in the method.
+
+## Where it is in the code
+
+| What | Where |
+| --- | --- |
+| Putting the parts together | `comfortFor` in `src/main.js` |
+| SolarCal, sky temperature, surface response, reflected light and warmth | `src/utci.js` |
+| What the person sees, and the sums over it | `src/skyview.js` |
+| The ray to the sun | `sunRay` in `src/main.js` |
+| Which surfaces are in sun | `surroundingsLit` in `src/renderer.js` |
+| Perez's sky | `perezSky` in `src/exposure.js` |
+| Materials | `src/energymaterials.js` |
