@@ -853,6 +853,34 @@ How it works (`src/lbm.js`, `src/wind.js`):
   speed is divided by the empty box's at the same place along the box and the same moment.
 - The wind crosses the box once to settle, then once more while the speed in each cell is averaged.
 
+## Wind at a point
+
+**Tools → Wind at a point** gives a quick estimate of the wind where the selected person stands, where you are while
+walking, or under the cursor, 1.5 m above the ground. It needs no simulation: it is there at once, and follows as you
+move. It is being tried out on its own for now, so nothing else uses its figures.
+
+- **Wind** and **Site terrain** are as in [Wind (CFD-lite)](#wind-cfd-lite), but set separately.
+- The reading is the **wind speed**, with the **speed ratio** (its share of the wind on open ground at the same
+  height) and the range the solver's answer probably falls in: about two times in three.
+- **The rose** shows the speed ratio there for the wind from each of 16 directions, so what the spot is open to. The
+  dashed ring is open ground.
+- **Against the CFD.** Where the CFD widget has been run for the wind from within 12° of the same direction, its speed ratio
+  at the same spot is shown too.
+
+How it works (`src/windpoint.js`): the model is read into a plan of the levels one would stand at, in 1.5 m cells, once for each
+change of the model (only the 500 m round the point on a larger site). From the point, 72 rays look out along the ground,
+up to 250 m, for the nearest building, its height and the skyline. A few small neural networks turn those, taken from upwind
+round, into the speed ratio. They were trained on runs of the CFD widget's solver over made-up sites of boxes on level
+ground: how many, and how far off they were on average on sites kept out of the training, is in the widget's **?**. It takes less
+than a millisecond a point.
+
+It can only be as good as that solver, which has not been checked against measurements. It leaves out trees, canopies
+and anything else overhead, roofs, and how hills turn the wind or speed it up.
+
+To train it again: run the solver over more sites with `tools/windpoint/generate.js`, then `features.mjs` and `train.py`
+there (each says how at its top). The solver in `lbm.c` there is a copy of `src/lbm.js` for the processor, and has to
+be kept the same. A change to the features in `src/windpoint.js` needs new training.
+
 ## People
 
 **Tools → People** places people in the model, as many as you like: click **Place a person**, then a
@@ -1264,6 +1292,7 @@ of your own, and the last three also need `vendor/`. Behaviour in the browser is
 | `node tools/make-glass-test.js` | Writes `samples/glass-test.3dm`: a glazed façade, a glass screen, a glass roof and a tree by a building, for checking what is seen through glass and trees |
 | `node tools/make-tree-test.js` | Writes `samples/tree-test.3dm`: floating canopies on sloping ground (one at an overhang) and flat tree symbols, for checking magic trees |
 | `node tools/test-wind.js` | Checks the wind grid round a model, the inlet profile, the solid cells and the results map |
+| `node tools/test-windpoint.js` | Checks the Wind at a point estimate: what it sees round a point, and that shelter, turning the site and units behave |
 | `node tools/test-skyview.js` | Checks the sky view factors against skies with known answers, the surroundings on level ground, and the fisheye layout |
 | `node tools/test-energy-materials.js` | Checks the energy materials library: values in range, groups, an energy material for every magic material, each material's look, and that magic materials keep their colours |
 | `node tools/test-hover.js` | Checks the card of readouts under the cursor |
@@ -1298,6 +1327,8 @@ src/utci.js              UTCI (Universal Thermal Climate Index), its stress cate
 src/cities.js            city list for the Set location dialog
 src/dialog.js            centred dialog / message box (Dialog.open, Dialog.confirm)
 src/recent.js            recent files list (file handles in IndexedDB)
+src/windpoint.js         the Wind at a point widget: a quick estimate from the buildings round a point
+src/windpointmodel.js    its trained networks, written by tools/windpoint/train.py
 src/widgets.js           the widgets' places: left and right docks, floating, hooked cards; minimise, lock, make room
 src/demo.js              the demo model, as base64 (written by tools/make-demo.js)
 src/materials.js         magic materials: keyword rules and default colours

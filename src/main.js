@@ -27,6 +27,7 @@ import { DEMO_3DM } from './demo.js';
 import { Widgets } from './widgets.js';
 import { PERSON_COLOUR, PERSON_HEIGHT, personGeometry } from './person.js';
 import { createWindTool } from './wind.js';
+import { cfdRunAt, createWindPointTool } from './windpoint.js';
 import { createMeasureTool } from './measure.js';
 import { createSelectionTool } from './selection.js';
 import { createHover } from './hover.js';
@@ -450,6 +451,7 @@ function loop() {
     const vp = lastFrame.viewProj;
     if (hover && vp && hoverView && vp.some((x, i) => x !== hoverView[i])) hover.refresh();
     hoverView = vp ? Array.from(vp) : null;
+    windPointTool.frame();
     if (comfortShown()) checkSunlight();
     if (comfortShown() || state.skyView.panel) checkSkyView();
     if (comfortShown()) checkSurroundings();
@@ -2361,6 +2363,7 @@ function resetObjectState() {
   syncHiddenButton();
   resetExposure();
   windTool?.reset();
+  windPointTool?.reset();
   measureTool?.reset();
   selectionTool?.reset();
 }
@@ -3015,6 +3018,7 @@ function setSun(changes) {
   Object.assign(state.sun, changes);
   syncDateWeather();
   windTool?.sync();
+  windPointTool?.sync();
   redraw();
 }
 
@@ -3602,6 +3606,7 @@ function setColourScale(metric, id) {
   syncMaps();
   if (metric === 'windSpeed') fillStreamlines();
   windTool?.recolour();
+  windPointTool?.sync();
   syncComfortPanel();
   redraw();
 }
@@ -3638,6 +3643,7 @@ function bindHover() {
   });
   hover.add('exposure', { order: 10, live: () => !!(expo.on && expo.shown && expo.res), read: readExposureAt });
   hover.add('wind', { order: 20, live: () => windTool.shown(), read: (h) => (h.id !== undefined ? windTool.readAt(h.p) : null) });
+  hover.add('windPoint', { order: 21, live: () => windPointTool.live(), read: (h) => (h.id !== undefined ? windPointTool.readAt(h.p) : null) });
   hover.add('maps', { order: 30, maps: true, live: () => !!model && state.maps.on && state.maps.list.some((m) => !state.maps.off.has(m.key)), read: readMapAt });
 }
 
@@ -4343,6 +4349,27 @@ var windTool = createWindTool({ // var: the hooks below may run before this line
   hoverRefresh: () => hover?.refresh(),
 });
 
+// The Wind at a point widget (windpoint.js): a quick estimate, kept apart from the other figures while
+// it is tried out. The point is the selected person, else you while walking or driving.
+var windPointTool = createWindPointTool({ // var: as windTool
+  $, get model() { return model; }, visibleBounds, Dialog, windMeshes, setHtml, redraw,
+  mpu: () => METRES_PER_UNIT[model.units] || 1, north: () => state.sun.north,
+  modelKey: () => modelKey('objects', 'visibility'),
+  hasEpw: () => !!site.epw,
+  weatherNow: () => { if (!site.epw) return null; const { month, day } = dateFromDayOfYear(EPW_YEAR, state.sun.doy); return site.epw.at(month, day, state.sun.hour); },
+  whenText: () => `${dayName(state.sun.doy)} ${fmtHour(state.sun.hour)}`,
+  point: () => {
+    const p = cardPerson();
+    if (p) return { p: p.at, who: `At ${personName(p)}` };
+    return walker.active && walker.pos && Number.isFinite(walker.foot) ? { p: [walker.pos[0], walker.pos[1], walker.foot], who: 'At you, walking' } : null;
+  },
+  placeHtml: () => PLACE_PERSON_HTML(), placePerson: () => setPersonPlacing(true),
+  cfdAt: (p) => cfdRunAt(windTool.state.run, p),
+  later: () => setTimeout(() => { if (renderer) renderer.dirty = true; }, 100),
+  setToolOpen: (open) => toolsList?.setOpen('windPoint', open),
+  hoverRefresh: () => hover?.refresh(),
+});
+
 // The Measure widget (measure.js). Picking uses the marker that shows where a person would be placed.
 var measureTool = createMeasureTool({ // var: as windTool
   $, get model() { return model; }, pickAt, toScreen, viewRay, Dialog, redraw,
@@ -4396,10 +4423,11 @@ function showExposureHelp() {
 }
 
 function bindExposurePanel() {
-  toolsList = new ChoiceList({ label: 'Tools', onPick: (id) => { if (id === 'exposure') toggleExposurePanel(); else if (id === 'skyView') toggleSkyViewPanel(); else if (id === 'mrt') toggleMrtPanel(); else if (id === 'person') togglePersonPanel(); else if (id === 'wind') windTool.toggle(); else if (id === 'measure') measureTool.toggle(); else if (id === 'select') selectionTool.toggle(); } });
+  toolsList = new ChoiceList({ label: 'Tools', onPick: (id) => { if (id === 'exposure') toggleExposurePanel(); else if (id === 'skyView') toggleSkyViewPanel(); else if (id === 'mrt') toggleMrtPanel(); else if (id === 'person') togglePersonPanel(); else if (id === 'wind') windTool.toggle(); else if (id === 'windPoint') windPointTool.toggle(); else if (id === 'measure') measureTool.toggle(); else if (id === 'select') selectionTool.toggle(); } });
   toolsList.setGroups([{ items: [{ id: 'person', label: 'People', title: 'Place people in the model: click one to see thermal comfort, the radiant temperature and sky view where they stand' },
     { id: 'exposure', label: 'Sun exposure', title: 'How often surfaces see the sun over a period' },
     { id: 'wind', label: 'Wind (CFD-lite)', title: 'Where the wind is sheltered and exposed round the model, from a quick wind simulation' },
+    { id: 'windPoint', label: 'Wind at a point', title: 'A quick estimate of the wind where the selected person stands, or under the cursor, with no simulation' },
     { id: 'skyView', label: 'Sky view', title: 'How much of the sky the person can see, as a number and a fisheye picture' },
     { id: 'mrt', label: 'Radiant temperature', title: 'The mean radiant temperature where the person stands, and how sun, sky and ground make it up' },
     { id: 'measure', label: 'Measure', title: 'The distance between two points on the model' },
@@ -7445,6 +7473,7 @@ function bindUi() {
   measureTool.bind();
   selectionTool.bind();
   windTool.bind();
+  windPointTool.bind();
   bindSkyViewPanel();
   bindMrtPanel();
   bindPersonPanel();

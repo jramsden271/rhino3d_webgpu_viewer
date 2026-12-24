@@ -761,6 +761,16 @@ body.walking .walk-frame { display: block; }
 
 /* Sun exposure panel */
 select.exposure-span { flex: 1; min-width: 0; font: inherit; font-size: 12.5px; color: var(--text); background: var(--surface-solid); border: 1px solid var(--border); border-radius: 6px; padding: 4px 6px; }
+/* Wind at a point (windpoint.js): the reading, and the rose of directions. */
+.wp-main b { font-size: 18px; }
+.wp-word { margin-left: 6px; color: var(--muted); }
+#windPointWind:empty, #windPointWhere:empty, #windPointRose:empty, #windPointCfd:empty { display: none; }
+.wp-rose-box { display: grid; grid-template-columns: 116px 1fr; align-items: center; gap: 10px; }
+.wp-rose .ring { fill: none; stroke: var(--border); }
+.wp-rose .ring.open { stroke: var(--muted); stroke-dasharray: 3 3; }
+.wp-rose .now { fill: var(--accent); }
+.wp-rose text { font-size: 9px; fill: var(--muted); text-anchor: middle; dominant-baseline: central; }
+.wp-rose { width: 116px; height: 116px; stroke: none; }
 /* Tabs in a widget's body: Select, Analyse and Results. */
 .tabs { display: flex; margin: -6px -12px 0; padding: 0 8px; border-bottom: 1px solid var(--border); }
 .tabs [role="tab"] { flex: 1; position: relative; font: inherit; font-size: 12.5px; font-weight: 600; color: var(--muted); background: none; border: 0; border-bottom: 2px solid transparent; margin-bottom: -1px; padding: 5px 6px 6px; cursor: pointer; }

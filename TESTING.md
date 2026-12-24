@@ -130,3 +130,22 @@ how it feels over a moving model has not been seen.
 - [ ] Results widgets (CFD map, streamlines) with a long legend, floating and in the left dock.
 - [ ] A tablet, by touch: undock and dock. On a phone: one stack, as before.
 - [ ] Dark theme: the outlines and the line while dragging can be seen.
+
+### Wind at a point: a quick estimate (new widget)
+
+**Tools → Wind at a point**: the wind where the selected person stands, where you are while walking, or under the cursor, at once.
+It is on its own: thermal comfort still goes by its wind factor. See "Wind at a point" in the README.
+
+Checked so far: the Node tests, the demo model in a browser, and its accuracy against the CFD widget's own solver (a copy that runs
+on the processor) on sites it was not trained on: about 0.2 off in the speed ratio on average.
+
+- [ ] Run **Wind (CFD-lite)** on a real model, then move people about with this widget open and the same wind set in both. It shows both
+      figures. Where is it far off: gaps between buildings, corners, courtyards, near a tower?
+- [ ] Move the mouse over the ground: the readout keeps up, and says nothing on walls and roofs.
+- [ ] A large model: how long "Reading the model…" takes, and whether the page stutters while it does. Hiding a layer reads it again.
+- [ ] Walk about with it open: as smooth as before.
+- [ ] The rose: does it match what you would expect of the spot? Check the directions on a model whose north is turned.
+- [ ] A sloping site: slopes are not taken for walls, and retaining walls over about 2 m are.
+- [ ] With a weather file: the wind follows the Date and Time widgets.
+- [ ] A model in millimetres.
+- [ ] The CFD widget, Thermal comfort and the other widgets give the same as before.
