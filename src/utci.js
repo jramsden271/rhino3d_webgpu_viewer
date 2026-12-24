@@ -248,7 +248,7 @@ export function skyTemperature(horizIr, emissivity = 0.95) {
 //    Leaves (a thin canopy) lose heat from both sides, so twice SURFACE_H_OUT.
 //  - b: likewise per W/m² of long-wave it loses to a sky colder than the air.
 // SURFACE_H_OUT makes aged asphalt come out at 24 W/m²K in all, as the radiant temperature used for
-// every surface before materials were counted: sunlit paving 20-30 °C above the air, as measured.
+// every surface before materials were counted. See docs/theory/mean-radiant-temperature.md for where 24 came from.
 export const SURFACE_H_OUT = 13.66;
 const DAY_OMEGA = (2 * Math.PI) / 86400;
 export function surfaceStorage(m) {

@@ -920,7 +920,8 @@ here even though you can walk through them; glass counts as opaque. It reads:
     coefficient of about 14 W/m²K (convection and radiation) plus a stand-in for its thermal mass:
     the conductance of the material heated once a day (its effusivity × √ω for a deep material,
     ρ·c·thickness × ω for a thin sheet, ω = 2π / 24 h). Aged asphalt comes out at 24 W/m²K in all,
-    which puts sunlit paving 20-30 °C above the air in summer, as measured; under 600 W/m² of
+    which puts sunlit paving about 15-35 °C above the air in strong summer sun (measurements in
+    California: 15-30 °C); under 600 W/m² of
     direct sun, unfinished concrete is about 13 °C above the air, thin dark metal about 37 °C,
     grass about 7 °C and water about 1 °C. Plants, wet ground and water spend part of the sunlight
     evaporating water (the material's evaporative share, from typical Bowen ratios), and leaves lose
@@ -935,7 +936,7 @@ here even though you can walk through them; glass counts as opaque. It reads:
   direct sun on the ground. The details show the share of the surfaces seen that are in sun.
 
   Sun and shade typically come out 15-30 °C apart in radiant temperature, in line with field
-  measurements of 18-30 °C, which typically adds 4-7 °C to the UTCI. The cold sky takes some
+  measurements (averages of 18-27 °C under trees and high sun sails in Pécs, Hungary, in summer), which typically adds 4-7 °C to the UTCI. The cold sky takes some
   off, day and night: half the sky's temperature less the air's (ladybug-comfort's
   `longwave_mrt_delta_from_horiz_ir`), with the sky temperature from the weather file's horizontal
   infrared radiation.

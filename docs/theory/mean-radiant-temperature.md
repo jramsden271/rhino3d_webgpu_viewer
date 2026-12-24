@@ -131,7 +131,8 @@ h = 13.66 + storage          (W/m²K; 2 × 13.66 + storage for leaves)
 it is set to 0, so at night surfaces are at the air temperature.
 
 The 13.66 is **not from a source**. It was chosen so that aged asphalt comes out at 24 W/m²K in all, the
-figure used for every surface before materials were added. Under 600 W/m² of sun, and before any loss to the sky, it gives:
+figure used for every surface before materials were added. The 24 has no source recorded either (see
+[Tracing the unsourced figures](#tracing-the-unsourced-figures)). Under 600 W/m² of sun, and before any loss to the sky, it gives:
 
 | Material | Above the air |
 | --- | --- |
@@ -204,6 +205,21 @@ consistent and plausible.
 For scale, Middel and Krayenhoff [14] measured MRT in extreme heat in Arizona. Trees lowered it by up
 to 33.4 °C in the afternoon, and raised it by up to 5 °C after sunset. The viewer can't show that second effect (gap 2).
 
+### Tracing the unsourced figures
+
+Three figures had no source. The git history shows all three arriving together on 28 October 2026 (commit `62a54ef`),
+in a placeholder for sun-warmed ground written with Claude. Nothing in that commit, the issues or the past
+chats searched says where they came from, so the original source can't be shown. This is what published work says about each:
+
+| Figure | What we found | Verdict |
+| --- | --- | --- |
+| Sunlit paving 20–30 °C hotter | It first read "hotter than **shaded paving**". On 15 November (commit `c8b099a`) it became "above **the air**, as measured", with no measurement behind the change. Measured above the air: 15–30 °C at the daily peak in Davis, California, with asphalt hottest [16] | About right, slightly narrow. "As measured" was not justified |
+| Sun and shade 18–30 °C apart in MRT | The code comment in the same commit said 20–30 °C. Measured averages in Pécs, Hungary: 18.2 °C under a sparse tree, 21.4 °C under dense trees, about 27 °C under high sun sails (up to 31 °C), but 11.4 °C under a low sail [17]. In Arizona, up to 33.4 °C under trees [14] | Supported, as a typical range and not a limit |
+| 24 W/m²K from surfaces to the air | Close to the usual figure in building heat loss: an external surface resistance of 0.04 m²K/W [18], which is 25 W/m²K. We think it is a rounded version of that, but can't show it | Plausible for a light wind. Not a value for paving in particular |
+
+With the materials as they are now, aged asphalt comes out 30–35 °C above the air in strong summer sun and concrete
+paving 19–22 °C, before any loss to the sky. That is at or a little above the top of the Davis range for asphalt.
+
 ## Known gaps
 
 Roughly in order of how much they matter. The sizes given are our own estimates from the formulas, not measurements.
@@ -254,8 +270,8 @@ Roughly in order of how much they matter. The sizes given are our own estimates 
 
 ### In the evidence
 
-17. **Two statements in the README have no source recorded**: that sunlit paving is measured at 20–30 °C above
-    the air in summer, and that field measurements put sun and shade 18–30 °C apart. Find sources, or remove them.
+17. **The surface heat loss of 24 W/m²K, and so the 13.66, still has no source.** The two temperature ranges that also
+    lacked one now have measurements to compare with (see above).
 18. **The material values have not been checked line by line** against the references. The code names a source for
     each material, not a page or table for each number.
 
@@ -300,6 +316,14 @@ What was looked at for this document is marked: **(a)** the source's own text, d
 15. Wallenberg, N., Holmer, B., Lindberg, F. and Rayner, D. (2023). An anisotropic parameterization scheme for longwave
     irradiance and its impact on radiant load in urban outdoor settings. *International Journal of Biometeorology* 67, 633–647.
     <https://doi.org/10.1007/s00484-023-02441-3> **(a)** Not used in the method.
+16. Li, H. (2012). *Evaluation of Cool Pavement Strategies for Heat Island Mitigation*. Research report UCD-ITS-RR-12-33,
+    Institute of Transportation Studies, University of California, Davis. <https://escholarship.org/uc/item/6mr4k9t1> **(b)** Seen in extracts only,
+    not the full measurement chapter. Not used in the method.
+17. Kántor, N., Chen, L. and Gál, C. V. (2018). Human-biometeorological significance of shading in urban public spaces:
+    summertime measurements in Pécs, Hungary. *Landscape and Urban Planning* 170, 241–255.
+    <https://doi.org/10.1016/j.landurbplan.2017.09.030> **(a)** Not used in the method.
+18. ISO 6946, *Building components and building elements: thermal resistance and thermal transmittance*. **(c)** The 0.04 was seen
+    on a manufacturer's page, not in the standard.
 
 ## Where it is in the code
 
